@@ -1,0 +1,464 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:uuid/uuid.dart';
+import '../../core/di/service_locator.dart';
+import '../../core/storage/local_storage_service.dart';
+import '../../core/theme/color_palette.dart';
+import '../../features/assistant/data/repositories/assistant_repository.dart';
+import '../../features/knowledge_base/data/repositories/note_repository.dart';
+import '../../features/knowledge_base/domain/models/note.dart';
+import '../../features/planner/data/repositories/planner_repository.dart';
+import '../../features/planner/domain/models/task_item.dart';
+import '../models/common_enums.dart';
+import 'day_part_badge.dart';
+
+class QuickCaptureDialog extends StatefulWidget {
+  final DayPart? initialDayPart;
+
+  const QuickCaptureDialog({super.key, this.initialDayPart});
+
+  @override
+  State<QuickCaptureDialog> createState() => _QuickCaptureDialogState();
+}
+
+class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTickerProviderStateMixin {
+  late TabController _tabController;
+  final TextEditingController _taskTitleController = TextEditingController();
+  final TextEditingController _taskDurationController = TextEditingController(text: '30');
+  Priority _selectedPriority = Priority.medium;
+  DayPart _selectedDayPart = DayPart.anytime;
+  bool _isTopPriority = false;
+  DateTime _selectedDate = DateTime.now();
+
+  // Note controllers
+  final TextEditingController _noteTitleController = TextEditingController();
+  final TextEditingController _noteContentController = TextEditingController();
+
+  // Smart Link Reminder controllers
+  final TextEditingController _linkUrlController = TextEditingController();
+  final TextEditingController _linkTitleController = TextEditingController();
+  DateTime _reminderTargetDate = DateTime.now().add(const Duration(days: 7));
+  bool _remind5DaysBefore = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 3, vsync: this);
+    if (widget.initialDayPart != null) {
+      _selectedDayPart = widget.initialDayPart!;
+    }
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    _taskTitleController.dispose();
+    _taskDurationController.dispose();
+    _noteTitleController.dispose();
+    _noteContentController.dispose();
+    _linkUrlController.dispose();
+    _linkTitleController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveTask() async {
+    final title = _taskTitleController.text.trim();
+    if (title.isEmpty) return;
+
+    final id = const Uuid().v4();
+    final dateStr = DateFormat('yyyy-MM-dd').format(_selectedDate);
+    final duration = int.tryParse(_taskDurationController.text) ?? 30;
+
+    if (sl.isRegistered<PlannerRepository>()) {
+      await sl<PlannerRepository>().saveTask(
+        TaskItem(
+          id: id,
+          title: title,
+          priority: _selectedPriority,
+          status: TaskStatus.notStarted,
+          plannedDate: dateStr,
+          dueTime: _selectedDayPart.taskDueTimeValue,
+          estimatedDurationMinutes: duration,
+          isTopPriority: _isTopPriority,
+          createdAt: DateTime.now(),
+        ),
+      );
+    } else {
+      await sl<LocalStorageService>().saveTask(id, {
+        'id': id,
+        'title': title,
+        'priority': _selectedPriority.name,
+        'status': TaskStatus.notStarted.name,
+        'planned_date': dateStr,
+        'due_time': _selectedDayPart.taskDueTimeValue,
+        'estimated_duration_minutes': duration,
+        'is_top_priority': _isTopPriority,
+        'created_at': DateTime.now().toIso8601String(),
+      });
+    }
+
+    if (mounted) {
+      Navigator.pop(context, true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Task "$title" added for ${DateFormat('MMM d').format(_selectedDate)}'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _saveNote() async {
+    final title = _noteTitleController.text.trim();
+    final content = _noteContentController.text.trim();
+    if (title.isEmpty && content.isEmpty) return;
+
+    final id = const Uuid().v4();
+    final now = DateTime.now();
+    final resolvedTitle = title.isEmpty ? 'Quick Note' : title;
+
+    if (sl.isRegistered<NoteRepository>()) {
+      await sl<NoteRepository>().saveNote(
+        Note(
+          id: id,
+          title: resolvedTitle,
+          content: content,
+          noteType: NoteType.quickCapture,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+    } else {
+      await sl<LocalStorageService>().saveNote(id, {
+        'id': id,
+        'title': resolvedTitle,
+        'content': content,
+        'note_type': NoteType.quickCapture.name,
+        'created_at': now.toIso8601String(),
+        'updated_at': now.toIso8601String(),
+      });
+    }
+
+    if (mounted) {
+      Navigator.pop(context, true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Saved to Knowledge Base'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _saveSmartLinkReminder() async {
+    final url = _linkUrlController.text.trim();
+    final title = _linkTitleController.text.trim();
+    if (title.isEmpty) return;
+
+    final assistantRepo = sl<AssistantRepository>();
+    final targetDateStr = DateFormat('yyyy-MM-dd').format(_reminderTargetDate);
+
+    await assistantRepo.createSmartLinkReminder(
+      title: title,
+      urlLink: url.isNotEmpty ? url : null,
+      targetDate: targetDateStr,
+      targetTime: '09:00',
+      leadDaysIntervals: _remind5DaysBefore ? const [5, 1, 0] : const [1, 0],
+    );
+
+    if (mounted) {
+      Navigator.pop(context, true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Smart Reminder created! Alert scheduled for ${DateFormat('MMM d').format(_reminderTargetDate)}${_remind5DaysBefore ? ' & 5 days prior' : ''}.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surfaceColor = isDark ? CalmColors.darkSurface : CalmColors.lightSurface;
+    final primaryColor = isDark ? CalmColors.darkPrimary : CalmColors.lightPrimary;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      padding: EdgeInsets.only(
+        left: 20,
+        right: 20,
+        top: 16,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Drag handle
+          Center(
+            child: Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: isDark ? CalmColors.darkBorder : CalmColors.lightBorder,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // Header
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Quick Capture',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+              IconButton(
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close, size: 20),
+              ),
+            ],
+          ),
+
+          // Tabs
+          TabBar(
+            controller: _tabController,
+            labelColor: primaryColor,
+            indicatorColor: primaryColor,
+            tabs: const [
+              Tab(icon: Icon(Icons.check_circle_outline, size: 18), text: 'Task'),
+              Tab(icon: Icon(Icons.link, size: 18), text: 'Smart Reminder'),
+              Tab(icon: Icon(Icons.note_alt_outlined, size: 18), text: 'Note'),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          SizedBox(
+            height: 340,
+            child: TabBarView(
+              controller: _tabController,
+              children: [
+                // Tab 1: Task
+                _buildTaskTab(primaryColor),
+                // Tab 2: Smart Link Reminder
+                _buildSmartReminderTab(primaryColor),
+                // Tab 3: Note
+                _buildNoteTab(primaryColor),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTaskTab(Color primaryColor) {
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _taskTitleController,
+            autofocus: true,
+            decoration: const InputDecoration(
+              hintText: 'What needs to be done?',
+              border: InputBorder.none,
+              hintStyle: TextStyle(fontSize: 16),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              // Date picker chip
+              ActionChip(
+                avatar: const Icon(Icons.calendar_today, size: 14),
+                label: Text(DateFormat('EEE, MMM d').format(_selectedDate)),
+                onPressed: () async {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _selectedDate,
+                    firstDate: DateTime.now().subtract(const Duration(days: 7)),
+                    lastDate: DateTime.now().add(const Duration(days: 365)),
+                  );
+                  if (picked != null) setState(() => _selectedDate = picked);
+                },
+              ),
+              const SizedBox(width: 8),
+              // Priority dropdown
+              DropdownButton<Priority>(
+                value: _selectedPriority,
+                underline: const SizedBox(),
+                items: Priority.values.map((p) {
+                  return DropdownMenuItem(value: p, child: Text(p.displayName));
+                }).toList(),
+                onChanged: (v) => setState(() => _selectedPriority = v ?? Priority.medium),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: DayPart.ordered.map((part) {
+                final isDark = Theme.of(context).brightness == Brightness.dark;
+                final accent = part.accentColor(isDark);
+                final selected = _selectedDayPart == part;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    avatar: Icon(
+                      part.icon,
+                      size: 14,
+                      color: selected ? Colors.white : accent,
+                    ),
+                    label: Text(
+                      part.displayName,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: selected ? Colors.white : null,
+                      ),
+                    ),
+                    selected: selected,
+                    selectedColor: accent,
+                    onSelected: (_) => setState(() => _selectedDayPart = part),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              FilterChip(
+                selected: _isTopPriority,
+                label: const Text('Top 3 Focus'),
+                onSelected: (val) => setState(() => _isTopPriority = val),
+              ),
+              const Spacer(),
+              ElevatedButton(
+                onPressed: _saveTask,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: primaryColor,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                child: const Text('Save Task'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSmartReminderTab(Color primaryColor) {
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _linkTitleController,
+            decoration: const InputDecoration(
+              hintText: 'Reminder Title (e.g. Exam Registration, Bill, Flight)',
+              border: InputBorder.none,
+            ),
+          ),
+          TextField(
+            controller: _linkUrlController,
+            decoration: const InputDecoration(
+              hintText: 'https://example.com/link...',
+              prefixIcon: Icon(Icons.link, size: 18),
+              border: InputBorder.none,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              const Text('Target Date:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              const SizedBox(width: 8),
+              ActionChip(
+                avatar: const Icon(Icons.event, size: 14),
+                label: Text(DateFormat('MMM d, yyyy').format(_reminderTargetDate)),
+                onPressed: () async {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _reminderTargetDate,
+                    firstDate: DateTime.now(),
+                    lastDate: DateTime.now().add(const Duration(days: 730)),
+                  );
+                  if (picked != null) setState(() => _reminderTargetDate = picked);
+                },
+              ),
+            ],
+          ),
+          CheckboxListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Notify me 5 days before (Lead alert)', style: TextStyle(fontSize: 12)),
+            value: _remind5DaysBefore,
+            activeColor: primaryColor,
+            onChanged: (v) => setState(() => _remind5DaysBefore = v ?? true),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: ElevatedButton.icon(
+              onPressed: _saveSmartLinkReminder,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: primaryColor,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              icon: const Icon(Icons.notifications_active, size: 16),
+              label: const Text('Schedule Reminder'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNoteTab(Color primaryColor) {
+    return SingleChildScrollView(
+      child: Column(
+        children: [
+          TextField(
+            controller: _noteTitleController,
+            decoration: const InputDecoration(
+              hintText: 'Note or Idea Title',
+              border: InputBorder.none,
+              hintStyle: TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+          TextField(
+            controller: _noteContentController,
+            maxLines: 4,
+            decoration: const InputDecoration(
+              hintText: 'Capture your thoughts, bullet points, or reference notes...',
+              border: InputBorder.none,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerRight,
+            child: ElevatedButton(
+              onPressed: _saveNote,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: primaryColor,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              child: const Text('Save Note'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

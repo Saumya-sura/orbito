@@ -1,0 +1,754 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'package:intl/intl.dart';
+import 'package:uuid/uuid.dart';
+import 'package:orbito/core/di/service_locator.dart';
+import 'package:orbito/core/services/app_preferences_controller.dart';
+import 'package:orbito/core/services/focus_alarm_service.dart';
+import 'package:orbito/core/services/home_widget_service.dart';
+import 'package:orbito/core/services/os_reminder_service.dart';
+import 'package:orbito/core/services/web_focus_bridge.dart';
+import 'package:orbito/core/storage/local_storage_service.dart';
+import 'package:orbito/features/focus/data/repositories/focus_repository.dart';
+import 'package:orbito/features/focus/domain/models/focus_session.dart';
+import 'package:orbito/features/focus/domain/services/focus_gamification_engine.dart';
+
+class FocusTimerSnapshot {
+  final bool hasActiveSession;
+  final bool isRunning;
+  final bool isBreakPhase;
+  final FocusMode mode;
+  final FocusSubMode subMode;
+  final String focusCategory;
+  final String taskTitle;
+  final String? connectedTaskId;
+  final int displaySeconds; // Remaining for countdown/break, Elapsed for openFlow
+  final int totalPlannedSeconds;
+  final int totalFocusedSecondsSoFar;
+  final int currentRound;
+  final int totalRounds;
+  final int pomodoroFocusMinutes;
+  final int pomodoroBreakMinutes;
+  final bool isPreviewAlarmTest;
+
+  const FocusTimerSnapshot({
+    this.hasActiveSession = false,
+    this.isRunning = false,
+    this.isBreakPhase = false,
+    this.mode = FocusMode.pomodoro,
+    this.subMode = FocusSubMode.pomodoroCycle,
+    this.focusCategory = 'Deep Work',
+    this.taskTitle = 'Focused Work Session',
+    this.connectedTaskId,
+    this.displaySeconds = 25 * 60,
+    this.totalPlannedSeconds = 25 * 60,
+    this.totalFocusedSecondsSoFar = 0,
+    this.currentRound = 1,
+    this.totalRounds = 2,
+    this.pomodoroFocusMinutes = 25,
+    this.pomodoroBreakMinutes = 5,
+    this.isPreviewAlarmTest = false,
+  });
+
+  double get progress {
+    if (subMode == FocusSubMode.openFlowStopwatch && !isBreakPhase) {
+      // Soft looping visual dial every 60 mins for stopwatch
+      return (displaySeconds % 3600) / 3600.0;
+    }
+    if (totalPlannedSeconds <= 0) return 0.0;
+    return (1.0 - (displaySeconds / totalPlannedSeconds)).clamp(0.0, 1.0);
+  }
+}
+
+/// Global Focus Session Controller with wall-clock drift protection
+class FocusSessionController extends ChangeNotifier {
+  static final FocusSessionController _instance = FocusSessionController._internal();
+  factory FocusSessionController() => _instance;
+  FocusSessionController._internal();
+
+  FocusTimerSnapshot _snapshot = const FocusTimerSnapshot();
+  FocusTimerSnapshot get snapshot => _snapshot;
+
+  Timer? _tickTimer;
+  DateTime? _phaseStartedAt;
+  DateTime? _phaseTargetEndAt;
+  DateTime? _pausedAt;
+  DateTime? _sessionStartedAt;
+  int _accumulatedFocusSeconds = 0;
+  bool _enableAudioOnFinish = true;
+
+  @override
+  void notifyListeners() {
+    _syncBrowserTabTitle();
+    super.notifyListeners();
+  }
+
+  void _syncBrowserTabTitle() {
+    if (!kIsWeb) return;
+    if (!_snapshot.hasActiveSession) {
+      WebFocusBridge.setTabTitle('Orbito — Personal Life OS');
+      return;
+    }
+    final mins = (_snapshot.displaySeconds ~/ 60).toString().padLeft(2, '0');
+    final secs = (_snapshot.displaySeconds % 60).toString().padLeft(2, '0');
+    final prefix = _snapshot.isRunning ? '' : '⏸ ';
+    final label = _snapshot.isBreakPhase ? 'Rest Break' : _snapshot.taskTitle;
+    WebFocusBridge.setTabTitle('$prefix$mins:$secs • $label — Orbito');
+  }
+
+  /// Launches a structured Pomodoro session (e.g., 25/5 or 50/10 across N rounds)
+  void startPomodoro({
+    required int focusMinutes,
+    required int breakMinutes,
+    required int rounds,
+    required String category,
+    required String taskTitle,
+    String? connectedTaskId,
+    bool enableAudioLoop = true,
+  }) {
+    _cancelTimer();
+    if (enableAudioLoop) {
+      FocusAlarmService().warmUpAudio();
+    }
+    if (kIsWeb) {
+      WebFocusBridge.requestNotificationPermission();
+    }
+    if (kIsWeb) {
+      WebFocusBridge.requestNotificationPermission();
+    }
+
+    final plannedSecs = focusMinutes * 60;
+    final now = DateTime.now();
+    _sessionStartedAt = now;
+    _phaseStartedAt = now;
+    _phaseTargetEndAt = now.add(Duration(seconds: plannedSecs));
+    _pausedAt = null;
+    _accumulatedFocusSeconds = 0;
+    _enableAudioOnFinish = enableAudioLoop;
+
+    _snapshot = FocusTimerSnapshot(
+      hasActiveSession: true,
+      isRunning: true,
+      isBreakPhase: false,
+      mode: FocusMode.pomodoro,
+      subMode: FocusSubMode.pomodoroCycle,
+      focusCategory: category,
+      taskTitle: taskTitle.trim().isEmpty ? 'Pomodoro Deep Sprint' : taskTitle.trim(),
+      connectedTaskId: connectedTaskId,
+      displaySeconds: plannedSecs,
+      totalPlannedSeconds: plannedSecs,
+      totalFocusedSecondsSoFar: 0,
+      currentRound: 1,
+      totalRounds: rounds.clamp(1, 8),
+      pomodoroFocusMinutes: focusMinutes,
+      pomodoroBreakMinutes: breakMinutes,
+    );
+
+    _startTicking();
+    _persistActiveTimer();
+    notifyListeners();
+  }
+
+  /// Launches "Focus On My Own": either a custom countdown or an open stopwatch flow
+  void startCustomOwn({
+    required FocusSubMode subMode,
+    int customMinutes = 45,
+    required String category,
+    required String taskTitle,
+    String? connectedTaskId,
+    bool enableAudioLoop = true,
+  }) {
+    assert(subMode != FocusSubMode.pomodoroCycle);
+    _cancelTimer();
+    if (enableAudioLoop) {
+      FocusAlarmService().warmUpAudio();
+    }
+    if (kIsWeb) {
+      WebFocusBridge.requestNotificationPermission();
+    }
+
+    final now = DateTime.now();
+    final isStopwatch = subMode == FocusSubMode.openFlowStopwatch;
+    final plannedSecs = isStopwatch ? 0 : customMinutes * 60;
+
+    _sessionStartedAt = now;
+    _phaseStartedAt = now;
+    _phaseTargetEndAt = isStopwatch ? null : now.add(Duration(seconds: plannedSecs));
+    _pausedAt = null;
+    _accumulatedFocusSeconds = 0;
+    _enableAudioOnFinish = enableAudioLoop;
+
+    _snapshot = FocusTimerSnapshot(
+      hasActiveSession: true,
+      isRunning: true,
+      isBreakPhase: false,
+      mode: FocusMode.customOwn,
+      subMode: subMode,
+      focusCategory: category,
+      taskTitle: taskTitle.trim().isEmpty ? 'Solo Focus Session' : taskTitle.trim(),
+      connectedTaskId: connectedTaskId,
+      displaySeconds: isStopwatch ? 0 : plannedSecs,
+      totalPlannedSeconds: plannedSecs,
+      totalFocusedSecondsSoFar: 0,
+      currentRound: 1,
+      totalRounds: 1,
+    );
+
+    _startTicking();
+    _persistActiveTimer();
+    notifyListeners();
+  }
+
+  void pause() {
+    if (!_snapshot.hasActiveSession || !_snapshot.isRunning) return;
+    _updateClockState();
+    _pausedAt = DateTime.now();
+    _cancelTimer();
+    _snapshot = FocusTimerSnapshot(
+      hasActiveSession: _snapshot.hasActiveSession,
+      isRunning: false,
+      isBreakPhase: _snapshot.isBreakPhase,
+      mode: _snapshot.mode,
+      subMode: _snapshot.subMode,
+      focusCategory: _snapshot.focusCategory,
+      taskTitle: _snapshot.taskTitle,
+      connectedTaskId: _snapshot.connectedTaskId,
+      displaySeconds: _snapshot.displaySeconds,
+      totalPlannedSeconds: _snapshot.totalPlannedSeconds,
+      totalFocusedSecondsSoFar: _snapshot.totalFocusedSecondsSoFar,
+      currentRound: _snapshot.currentRound,
+      totalRounds: _snapshot.totalRounds,
+      pomodoroFocusMinutes: _snapshot.pomodoroFocusMinutes,
+      pomodoroBreakMinutes: _snapshot.pomodoroBreakMinutes,
+    );
+    _persistActiveTimer();
+    OsReminderService.cancelFocusEndReminder();
+    notifyListeners();
+  }
+
+  void resume() {
+    if (!_snapshot.hasActiveSession || _snapshot.isRunning) return;
+    final now = DateTime.now();
+    if (_pausedAt != null) {
+      final pausedDuration = now.difference(_pausedAt!);
+      if (_phaseTargetEndAt != null) {
+        _phaseTargetEndAt = _phaseTargetEndAt!.add(pausedDuration);
+      }
+      if (_phaseStartedAt != null) {
+        _phaseStartedAt = _phaseStartedAt!.add(pausedDuration);
+      }
+    }
+    _pausedAt = null;
+
+    _snapshot = FocusTimerSnapshot(
+      hasActiveSession: true,
+      isRunning: true,
+      isBreakPhase: _snapshot.isBreakPhase,
+      mode: _snapshot.mode,
+      subMode: _snapshot.subMode,
+      focusCategory: _snapshot.focusCategory,
+      taskTitle: _snapshot.taskTitle,
+      connectedTaskId: _snapshot.connectedTaskId,
+      displaySeconds: _snapshot.displaySeconds,
+      totalPlannedSeconds: _snapshot.totalPlannedSeconds,
+      totalFocusedSecondsSoFar: _snapshot.totalFocusedSecondsSoFar,
+      currentRound: _snapshot.currentRound,
+      totalRounds: _snapshot.totalRounds,
+      pomodoroFocusMinutes: _snapshot.pomodoroFocusMinutes,
+      pomodoroBreakMinutes: _snapshot.pomodoroBreakMinutes,
+    );
+
+    _startTicking();
+    _persistActiveTimer();
+    notifyListeners();
+  }
+
+  void startRestBreak() {
+    if (_snapshot.mode != FocusMode.pomodoro) return;
+    _cancelTimer();
+
+    final breakSecs = _snapshot.pomodoroBreakMinutes * 60;
+    final now = DateTime.now();
+    _phaseStartedAt = now;
+    _phaseTargetEndAt = now.add(Duration(seconds: breakSecs));
+    _pausedAt = null;
+
+    _snapshot = FocusTimerSnapshot(
+      hasActiveSession: true,
+      isRunning: true,
+      isBreakPhase: true,
+      mode: _snapshot.mode,
+      subMode: _snapshot.subMode,
+      focusCategory: _snapshot.focusCategory,
+      taskTitle: _snapshot.taskTitle,
+      connectedTaskId: _snapshot.connectedTaskId,
+      displaySeconds: breakSecs,
+      totalPlannedSeconds: breakSecs,
+      totalFocusedSecondsSoFar: _accumulatedFocusSeconds,
+      currentRound: _snapshot.currentRound,
+      totalRounds: _snapshot.totalRounds,
+      pomodoroFocusMinutes: _snapshot.pomodoroFocusMinutes,
+      pomodoroBreakMinutes: _snapshot.pomodoroBreakMinutes,
+    );
+
+    _startTicking();
+    _persistActiveTimer();
+    notifyListeners();
+  }
+
+  void startNextPomodoroRound() {
+    _cancelTimer();
+    final nextRound = _snapshot.currentRound + 1;
+    final focusSecs = _snapshot.pomodoroFocusMinutes * 60;
+    final now = DateTime.now();
+    _phaseStartedAt = now;
+    _phaseTargetEndAt = now.add(Duration(seconds: focusSecs));
+    _pausedAt = null;
+
+    _snapshot = FocusTimerSnapshot(
+      hasActiveSession: true,
+      isRunning: true,
+      isBreakPhase: false,
+      mode: _snapshot.mode,
+      subMode: _snapshot.subMode,
+      focusCategory: _snapshot.focusCategory,
+      taskTitle: _snapshot.taskTitle,
+      connectedTaskId: _snapshot.connectedTaskId,
+      displaySeconds: focusSecs,
+      totalPlannedSeconds: focusSecs,
+      totalFocusedSecondsSoFar: _accumulatedFocusSeconds,
+      currentRound: nextRound,
+      totalRounds: _snapshot.totalRounds,
+      pomodoroFocusMinutes: _snapshot.pomodoroFocusMinutes,
+      pomodoroBreakMinutes: _snapshot.pomodoroBreakMinutes,
+    );
+
+    _startTicking();
+    _persistActiveTimer();
+    notifyListeners();
+  }
+
+  /// Completes current session immediately (e.g. Open Flow stop & claim tag, or early finish)
+  Future<FocusSession?> completeSessionNow({bool triggerAlarm = true}) async {
+    if (!_snapshot.hasActiveSession) return null;
+    _updateClockState();
+    _cancelTimer();
+
+    int phaseElapsed = 0;
+    if (!_snapshot.isBreakPhase) {
+      if (_snapshot.subMode == FocusSubMode.openFlowStopwatch) {
+        phaseElapsed = _snapshot.displaySeconds;
+      } else {
+        phaseElapsed = (_snapshot.totalPlannedSeconds - _snapshot.displaySeconds).clamp(0, _snapshot.totalPlannedSeconds);
+      }
+    }
+
+    final totalFocusedSecs = (_accumulatedFocusSeconds + phaseElapsed).clamp(5, 86400);
+    return await _finalizeAndPersist(
+      actualDurationSeconds: totalFocusedSecs,
+      triggerAlarm: triggerAlarm,
+      hasPendingBreak: false,
+    );
+  }
+
+  void abandonSession() {
+    _cancelTimer();
+    _accumulatedFocusSeconds = 0;
+    _phaseStartedAt = null;
+    _phaseTargetEndAt = null;
+    _pausedAt = null;
+    _snapshot = const FocusTimerSnapshot();
+    _clearPersistedTimer();
+    OsReminderService.cancelFocusEndReminder();
+    notifyListeners();
+  }
+
+  /// Triggers a live test preview of the persistent completion rhyme alarm!
+  Future<void> triggerTestRhymeAlarm() async {
+    FocusAlarmService().warmUpAudio();
+    final now = DateTime.now();
+    final prefs = AppPreferencesController();
+    final previewTag = FocusAchievementTag.byId('pomodoro_striker');
+    final rhyme = FocusGamificationEngine.buildCompletionRhyme(
+      mode: FocusMode.pomodoro,
+      tag: previewTag,
+      focusedMinutes: 25,
+      xpEarned: 82,
+      rhymeStyle: prefs.rhymeStyle,
+      customVerse: prefs.customFocusRhyme,
+    );
+    final demoSession = FocusSession(
+      id: 'preview_${now.millisecondsSinceEpoch}',
+      mode: FocusMode.pomodoro,
+      subMode: FocusSubMode.pomodoroCycle,
+      focusCategory: 'Deep Work',
+      taskTitle: 'Alarm Rhyme Preview',
+      plannedDurationSeconds: 1500,
+      actualDurationSeconds: 1500,
+      pomodoroRoundsCompleted: 1,
+      achievedTagId: previewTag.id,
+      achievedTagName: previewTag.name,
+      xpEarned: 82,
+      sessionDate: DateFormat('yyyy-MM-dd').format(now),
+      startedAt: now.subtract(const Duration(minutes: 25)),
+      completedAt: now,
+      isCompleted: true,
+    );
+
+    await FocusAlarmService().triggerPersistentCompletionAlarm(
+      session: demoSession,
+      rhyme: rhyme,
+      hasPendingBreak: false,
+      enableAudioLoop: true,
+    );
+  }
+
+  void _startTicking() {
+    _cancelTimer();
+    _tickTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      _updateClockState();
+    });
+  }
+
+  void _updateClockState() {
+    if (!_snapshot.hasActiveSession || !_snapshot.isRunning) return;
+    final now = DateTime.now();
+
+    if (_snapshot.subMode == FocusSubMode.openFlowStopwatch && !_snapshot.isBreakPhase) {
+      final elapsed = _phaseStartedAt != null
+          ? now.difference(_phaseStartedAt!).inSeconds.clamp(0, 86400)
+          : _snapshot.displaySeconds;
+      if (elapsed != _snapshot.displaySeconds) {
+        _snapshot = FocusTimerSnapshot(
+          hasActiveSession: true,
+          isRunning: true,
+          isBreakPhase: false,
+          mode: _snapshot.mode,
+          subMode: _snapshot.subMode,
+          focusCategory: _snapshot.focusCategory,
+          taskTitle: _snapshot.taskTitle,
+          connectedTaskId: _snapshot.connectedTaskId,
+          displaySeconds: elapsed,
+          totalPlannedSeconds: 0,
+          totalFocusedSecondsSoFar: _accumulatedFocusSeconds + elapsed,
+          currentRound: 1,
+          totalRounds: 1,
+        );
+        notifyListeners();
+      }
+      return;
+    }
+
+    if (_phaseTargetEndAt != null) {
+      final remaining = _phaseTargetEndAt!.difference(now).inSeconds;
+      if (remaining <= 0) {
+        _onCountdownReachedZero();
+      } else if (remaining != _snapshot.displaySeconds) {
+        final phaseElapsed = _snapshot.totalPlannedSeconds - remaining;
+        _snapshot = FocusTimerSnapshot(
+          hasActiveSession: true,
+          isRunning: true,
+          isBreakPhase: _snapshot.isBreakPhase,
+          mode: _snapshot.mode,
+          subMode: _snapshot.subMode,
+          focusCategory: _snapshot.focusCategory,
+          taskTitle: _snapshot.taskTitle,
+          connectedTaskId: _snapshot.connectedTaskId,
+          displaySeconds: remaining,
+          totalPlannedSeconds: _snapshot.totalPlannedSeconds,
+          totalFocusedSecondsSoFar: _snapshot.isBreakPhase
+              ? _accumulatedFocusSeconds
+              : _accumulatedFocusSeconds + phaseElapsed,
+          currentRound: _snapshot.currentRound,
+          totalRounds: _snapshot.totalRounds,
+          pomodoroFocusMinutes: _snapshot.pomodoroFocusMinutes,
+          pomodoroBreakMinutes: _snapshot.pomodoroBreakMinutes,
+        );
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _onCountdownReachedZero() async {
+    _cancelTimer();
+
+    if (_snapshot.isBreakPhase) {
+      // Rest break completed -> cue alarm to resume next Pomodoro round
+      final now = DateTime.now();
+      final breakCompleteSession = FocusSession(
+        id: 'break_${now.millisecondsSinceEpoch}',
+        mode: FocusMode.pomodoro,
+        subMode: FocusSubMode.pomodoroCycle,
+        focusCategory: _snapshot.focusCategory,
+        taskTitle: 'Rest Break Concluded • Ready for Round ${_snapshot.currentRound + 1}',
+        plannedDurationSeconds: _snapshot.totalPlannedSeconds,
+        actualDurationSeconds: _snapshot.totalPlannedSeconds,
+        pomodoroRoundsCompleted: _snapshot.currentRound,
+        achievedTagId: 'pomodoro_striker',
+        achievedTagName: 'Break Refreshed',
+        xpEarned: 0,
+        sessionDate: DateFormat('yyyy-MM-dd').format(now),
+        startedAt: _phaseStartedAt ?? now,
+        completedAt: now,
+        isCompleted: false, // Break is not counted as work focus minutes
+      );
+      startNextPomodoroRound();
+      pause();
+      if (kIsWeb) {
+        WebFocusBridge.showNotification(
+          title: 'Orbito Break Complete',
+          body: 'Rest finished. Ready for Pomodoro Round ${_snapshot.currentRound}!',
+        );
+      }
+      await FocusAlarmService().triggerPersistentCompletionAlarm(
+        session: breakCompleteSession,
+        rhyme: 'Rest is done, your mind is bright! Time to spark the next round right. Tap to stop this gentle bell, and begin the next focus spell.',
+        hasPendingBreak: false,
+        enableAudioLoop: _enableAudioOnFinish,
+      );
+      return;
+    }
+
+    _accumulatedFocusSeconds += _snapshot.totalPlannedSeconds;
+
+    final morePomodoroRoundsLeft =
+        _snapshot.mode == FocusMode.pomodoro && _snapshot.currentRound < _snapshot.totalRounds;
+
+    if (morePomodoroRoundsLeft) {
+      // Log this finished Pomodoro round so Progress/JARVIS gets credit immediately, OR offer Break!
+      // Logging every finished focus block immediately preserves earned credit even if interrupted during break.
+      await _finalizeAndPersist(
+        actualDurationSeconds: _snapshot.totalPlannedSeconds,
+        triggerAlarm: true,
+        hasPendingBreak: true,
+        keepPomodoroContext: true,
+      );
+    } else {
+      await _finalizeAndPersist(
+        actualDurationSeconds: _snapshot.totalPlannedSeconds,
+        triggerAlarm: true,
+        hasPendingBreak: false,
+      );
+    }
+  }
+
+  Future<FocusSession> _finalizeAndPersist({
+    required int actualDurationSeconds,
+    required bool triggerAlarm,
+    required bool hasPendingBreak,
+    bool keepPomodoroContext = false,
+  }) async {
+    final now = DateTime.now();
+    final todayStr = DateFormat('yyyy-MM-dd').format(now);
+
+    int priorToday = 0;
+    int dayStreak = 0;
+    FocusRepository? repo;
+    if (sl.isRegistered<FocusRepository>()) {
+      repo = sl<FocusRepository>();
+      priorToday = repo.getTodaySessionCount(referenceTime: now);
+      dayStreak = repo.getStatsSummary(referenceTime: now).currentDayStreak;
+    }
+
+    final prefs = AppPreferencesController();
+    final eval = FocusGamificationEngine.evaluateSession(
+      mode: _snapshot.mode,
+      durationSeconds: actualDurationSeconds,
+      pomodoroRounds: _snapshot.currentRound,
+      completedAt: now,
+      priorSessionsToday: priorToday,
+      currentDayStreak: dayStreak,
+      rhymeStyle: prefs.rhymeStyle,
+      customVerse: prefs.customFocusRhyme,
+    );
+
+    final session = FocusSession(
+      id: const Uuid().v4(),
+      mode: _snapshot.mode,
+      subMode: _snapshot.subMode,
+      focusCategory: _snapshot.focusCategory,
+      taskTitle: _snapshot.taskTitle,
+      connectedTaskId: _snapshot.connectedTaskId,
+      plannedDurationSeconds: _snapshot.totalPlannedSeconds,
+      actualDurationSeconds: actualDurationSeconds,
+      pomodoroRoundsCompleted: _snapshot.mode == FocusMode.pomodoro ? _snapshot.currentRound : 1,
+      achievedTagId: eval.primaryTag.id,
+      achievedTagName: eval.primaryTag.name,
+      xpEarned: eval.xpEarned,
+      sessionDate: todayStr,
+      startedAt: _sessionStartedAt ?? now.subtract(Duration(seconds: actualDurationSeconds)),
+      completedAt: now,
+      isCompleted: true,
+    );
+
+    if (repo != null) {
+      await repo.saveSession(session);
+      await HomeWidgetService.syncAllWidgets();
+    }
+
+    if (keepPomodoroContext) {
+      // Keep Pomodoro metadata ready so user can start break from alarm dismissal
+      _snapshot = FocusTimerSnapshot(
+        hasActiveSession: false,
+        isRunning: false,
+        isBreakPhase: false,
+        mode: _snapshot.mode,
+        subMode: _snapshot.subMode,
+        focusCategory: _snapshot.focusCategory,
+        taskTitle: _snapshot.taskTitle,
+        connectedTaskId: _snapshot.connectedTaskId,
+        displaySeconds: _snapshot.pomodoroBreakMinutes * 60,
+        totalPlannedSeconds: _snapshot.pomodoroBreakMinutes * 60,
+        totalFocusedSecondsSoFar: _accumulatedFocusSeconds,
+        currentRound: _snapshot.currentRound,
+        totalRounds: _snapshot.totalRounds,
+        pomodoroFocusMinutes: _snapshot.pomodoroFocusMinutes,
+        pomodoroBreakMinutes: _snapshot.pomodoroBreakMinutes,
+      );
+    } else {
+      _accumulatedFocusSeconds = 0;
+      _snapshot = const FocusTimerSnapshot();
+    }
+
+    _clearPersistedTimer();
+    OsReminderService.cancelFocusEndReminder();
+    notifyListeners();
+
+    if (triggerAlarm) {
+      if (kIsWeb) {
+        WebFocusBridge.showNotification(
+          title: 'Focus Complete • ${eval.primaryTag.name}',
+          body: 'Earned +${eval.xpEarned} XP on "${session.taskTitle}".',
+        );
+      }
+      await FocusAlarmService().triggerPersistentCompletionAlarm(
+        session: session,
+        rhyme: eval.completionRhyme,
+        hasPendingBreak: hasPendingBreak,
+        enableAudioLoop: _enableAudioOnFinish,
+      );
+    }
+
+    return session;
+  }
+
+  /// Restores any interrupted running or paused Focus session across app restarts
+  Future<void> restoreFromStorage() async {
+    if (!sl.isRegistered<LocalStorageService>()) return;
+    final raw = sl<LocalStorageService>().getPreference('focus_active_timer');
+    if (raw is! Map) return;
+
+    try {
+      final data = Map<String, dynamic>.from(raw);
+      if (data['hasActiveSession'] != true) return;
+
+      final isRunning = data['isRunning'] == true;
+      final isBreak = data['isBreakPhase'] == true;
+      final mode = FocusMode.fromString(data['mode']?.toString());
+      final subMode = FocusSubMode.fromString(data['subMode']?.toString());
+      final plannedSecs = (data['totalPlannedSeconds'] as num?)?.toInt() ?? 1500;
+      int displaySecs = (data['displaySeconds'] as num?)?.toInt() ?? plannedSecs;
+      _accumulatedFocusSeconds = (data['accumulatedFocusSeconds'] as num?)?.toInt() ?? 0;
+      _enableAudioOnFinish = data['enableAudioOnFinish'] != false;
+
+      _sessionStartedAt = _dtFromMs(data['sessionStartedAtMs']);
+      _phaseStartedAt = _dtFromMs(data['phaseStartedAtMs']);
+      _phaseTargetEndAt = _dtFromMs(data['phaseTargetEndAtMs']);
+      _pausedAt = _dtFromMs(data['pausedAtMs']);
+
+      _snapshot = FocusTimerSnapshot(
+        hasActiveSession: true,
+        isRunning: isRunning,
+        isBreakPhase: isBreak,
+        mode: mode,
+        subMode: subMode,
+        focusCategory: data['focusCategory']?.toString() ?? 'Deep Work',
+        taskTitle: data['taskTitle']?.toString() ?? 'Focused Session',
+        connectedTaskId: data['connectedTaskId']?.toString(),
+        displaySeconds: displaySecs,
+        totalPlannedSeconds: plannedSecs,
+        totalFocusedSecondsSoFar: _accumulatedFocusSeconds,
+        currentRound: (data['currentRound'] as num?)?.toInt() ?? 1,
+        totalRounds: (data['totalRounds'] as num?)?.toInt() ?? 1,
+        pomodoroFocusMinutes: (data['pomodoroFocusMinutes'] as num?)?.toInt() ?? 25,
+        pomodoroBreakMinutes: (data['pomodoroBreakMinutes'] as num?)?.toInt() ?? 5,
+      );
+
+      if (isRunning) {
+        if (subMode == FocusSubMode.openFlowStopwatch && !isBreak && _phaseStartedAt != null) {
+          _updateClockState();
+          _startTicking();
+        } else if (_phaseTargetEndAt != null) {
+          final remaining = _phaseTargetEndAt!.difference(DateTime.now()).inSeconds;
+          if (remaining <= 0) {
+            await _onCountdownReachedZero();
+          } else {
+            _updateClockState();
+            _startTicking();
+          }
+        }
+      }
+      notifyListeners();
+    } catch (_) {
+      await _clearPersistedTimer();
+    }
+  }
+
+  Future<void> _persistActiveTimer() async {
+    if (!sl.isRegistered<LocalStorageService>()) return;
+    if (!_snapshot.hasActiveSession) return;
+
+    await sl<LocalStorageService>().setPreference('focus_active_timer', {
+      'hasActiveSession': _snapshot.hasActiveSession,
+      'isRunning': _snapshot.isRunning,
+      'isBreakPhase': _snapshot.isBreakPhase,
+      'mode': _snapshot.mode.name,
+      'subMode': _snapshot.subMode.name,
+      'focusCategory': _snapshot.focusCategory,
+      'taskTitle': _snapshot.taskTitle,
+      'connectedTaskId': _snapshot.connectedTaskId,
+      'displaySeconds': _snapshot.displaySeconds,
+      'totalPlannedSeconds': _snapshot.totalPlannedSeconds,
+      'accumulatedFocusSeconds': _accumulatedFocusSeconds,
+      'currentRound': _snapshot.currentRound,
+      'totalRounds': _snapshot.totalRounds,
+      'pomodoroFocusMinutes': _snapshot.pomodoroFocusMinutes,
+      'pomodoroBreakMinutes': _snapshot.pomodoroBreakMinutes,
+      'enableAudioOnFinish': _enableAudioOnFinish,
+      'sessionStartedAtMs': _sessionStartedAt?.millisecondsSinceEpoch,
+      'phaseStartedAtMs': _phaseStartedAt?.millisecondsSinceEpoch,
+      'phaseTargetEndAtMs': _phaseTargetEndAt?.millisecondsSinceEpoch,
+      'pausedAtMs': _pausedAt?.millisecondsSinceEpoch,
+    });
+
+    if (_snapshot.isRunning && !_snapshot.isBreakPhase && _phaseTargetEndAt != null) {
+      await OsReminderService.scheduleFocusEndReminder(
+        targetEnd: _phaseTargetEndAt!,
+        taskTitle: _snapshot.taskTitle,
+      );
+    }
+  }
+
+  Future<void> _clearPersistedTimer() async {
+    if (!sl.isRegistered<LocalStorageService>()) return;
+    await sl<LocalStorageService>().removePreference('focus_active_timer');
+  }
+
+  static DateTime? _dtFromMs(dynamic raw) {
+    if (raw is num) {
+      return DateTime.fromMillisecondsSinceEpoch(raw.toInt());
+    }
+    return null;
+  }
+
+  void _cancelTimer() {
+    _tickTimer?.cancel();
+    _tickTimer = null;
+  }
+
+  @override
+  void dispose() {
+    _cancelTimer();
+    super.dispose();
+  }
+}

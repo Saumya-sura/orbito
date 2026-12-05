@@ -1,0 +1,417 @@
+import 'package:flutter/foundation.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+
+class LocalStorageService {
+  static const String habitsBoxName = 'orbito_habits';
+  static const String completionsBoxName = 'orbito_completions';
+  static const String tasksBoxName = 'orbito_tasks';
+  static const String goalsBoxName = 'orbito_goals';
+  static const String notesBoxName = 'orbito_notes';
+  static const String routinesBoxName = 'orbito_routines';
+  static const String aiReportsBoxName = 'orbito_ai_reports';
+  static const String focusSessionsBoxName = 'orbito_focus_sessions';
+  static const String syncQueueBoxName = 'orbito_sync_queue';
+  static const String preferencesBoxName = 'orbito_preferences';
+
+  late Box<Map> _habitsBox;
+  late Box<Map> _completionsBox;
+  late Box<Map> _tasksBox;
+  late Box<Map> _goalsBox;
+  late Box<Map> _notesBox;
+  late Box<Map> _routinesBox;
+  late Box<Map> _aiReportsBox;
+  late Box<Map> _focusSessionsBox;
+  late Box<Map> _syncQueueBox;
+  late Box _preferencesBox;
+
+  final Map<String, Future<void>> _writeLocks = {};
+
+  /// Serializes write operations per Hive box so rapid/concurrent IndexedDB
+  /// `readwrite` transactions on Web cannot overlap or leak unhandled errors.
+  Future<void> _serializedWrite(
+    String boxName,
+    Future<void> Function() action,
+  ) {
+    final prev = _writeLocks[boxName] ?? Future<void>.value();
+    final next = prev.catchError((_) {}).then((_) => action()).catchError((Object e) {
+      debugPrint('LocalStorageService write warning [$boxName]: $e');
+    });
+    _writeLocks[boxName] = next;
+    return next;
+  }
+
+  /// Recursively converts Hive's `_Map<dynamic, dynamic>` and dynamic lists into
+  /// clean `Map<String, dynamic>` / plain lists, returning `null` if malformed.
+  static Map<String, dynamic>? _safeMap(dynamic raw) {
+    if (raw is! Map) return null;
+    final out = <String, dynamic>{};
+    raw.forEach((key, value) {
+      final k = key?.toString();
+      if (k == null) return;
+      if (value is Map) {
+        out[k] = _safeMap(value) ?? <String, dynamic>{};
+      } else if (value is List) {
+        out[k] = value
+            .map((item) => item is Map ? (_safeMap(item) ?? <String, dynamic>{}) : item)
+            .toList();
+      } else {
+        out[k] = value;
+      }
+    });
+    return out;
+  }
+
+  static List<Map<String, dynamic>> _readBoxMaps(
+    Box<Map> box, {
+    bool Function(Map<String, dynamic>)? where,
+  }) {
+    final results = <Map<String, dynamic>>[];
+    for (final raw in box.values) {
+      final map = _safeMap(raw);
+      if (map == null || map.isEmpty) continue;
+      if (where == null || where(map)) {
+        results.add(map);
+      }
+    }
+    return results;
+  }
+
+  static Map<String, dynamic>? _normalizeCompletionMap(dynamic raw) {
+    final map = _safeMap(raw);
+    if (map == null || map.isEmpty) return null;
+    final habitId = map['habit_id']?.toString() ?? '';
+    final dateStr = map['completion_date']?.toString() ?? '';
+    if (habitId.isEmpty || dateStr.isEmpty) return null;
+    final rawId = map['id']?.toString();
+    if (rawId == null || rawId.isEmpty) {
+      map['id'] = '${habitId}_$dateStr';
+    }
+    return map;
+  }
+
+  Future<void> init() async {
+    await Hive.initFlutter();
+
+    _habitsBox = await Hive.openBox<Map>(habitsBoxName);
+    _completionsBox = await Hive.openBox<Map>(completionsBoxName);
+    _tasksBox = await Hive.openBox<Map>(tasksBoxName);
+    _goalsBox = await Hive.openBox<Map>(goalsBoxName);
+    _notesBox = await Hive.openBox<Map>(notesBoxName);
+    _routinesBox = await Hive.openBox<Map>(routinesBoxName);
+    _aiReportsBox = await Hive.openBox<Map>(aiReportsBoxName);
+    _focusSessionsBox = await Hive.openBox<Map>(focusSessionsBoxName);
+    _syncQueueBox = await Hive.openBox<Map>(syncQueueBoxName);
+    _preferencesBox = await Hive.openBox(preferencesBoxName);
+
+    // Self-heal legacy completion entries missing `id` so reload never crashes.
+    final staleKeys = <dynamic, Map<String, dynamic>>{};
+    for (final key in _completionsBox.keys) {
+      final raw = _completionsBox.get(key);
+      if (raw is Map && (raw['id'] == null || raw['id'].toString().isEmpty)) {
+        final healed = _normalizeCompletionMap(raw);
+        if (healed != null) {
+          staleKeys[key] = healed;
+        }
+      }
+    }
+    if (staleKeys.isNotEmpty) {
+      await _serializedWrite(completionsBoxName, () async {
+        for (final entry in staleKeys.entries) {
+          await _completionsBox.put(entry.key, entry.value);
+        }
+      });
+    }
+
+    debugPrint('LocalStorageService: All Hive boxes initialized successfully.');
+  }
+
+  // --- Habits ---
+  List<Map<String, dynamic>> getAllHabits() {
+    return _readBoxMaps(_habitsBox);
+  }
+
+  Future<void> saveHabit(String id, Map<String, dynamic> data) {
+    return _serializedWrite(
+      habitsBoxName,
+      () => _habitsBox.put(id, Map<String, dynamic>.from(data)),
+    );
+  }
+
+  Future<void> deleteHabit(String id) {
+    return _serializedWrite(habitsBoxName, () => _habitsBox.delete(id));
+  }
+
+  // --- Completions ---
+  // Keyed by "$habitId_$dateString" e.g. "uuid_2026-11-28"
+  String _completionKey(String habitId, String date) => '${habitId}_$date';
+
+  Map<String, dynamic>? getCompletion(String habitId, String date) {
+    return _normalizeCompletionMap(_completionsBox.get(_completionKey(habitId, date)));
+  }
+
+  List<Map<String, dynamic>> getAllCompletions() {
+    final results = <Map<String, dynamic>>[];
+    for (final raw in _completionsBox.values) {
+      final normalized = _normalizeCompletionMap(raw);
+      if (normalized != null) {
+        results.add(normalized);
+      }
+    }
+    return results;
+  }
+
+  List<Map<String, dynamic>> getCompletionsForHabit(String habitId) {
+    return getAllCompletions()
+        .where((e) => e['habit_id']?.toString() == habitId)
+        .toList();
+  }
+
+  List<Map<String, dynamic>> getCompletionsForDate(String date) {
+    return getAllCompletions()
+        .where((e) => e['completion_date']?.toString() == date)
+        .toList();
+  }
+
+  Future<void> saveCompletion(String habitId, String date, Map<String, dynamic> data) {
+    final copy = Map<String, dynamic>.from(data);
+    copy['habit_id'] ??= habitId;
+    copy['completion_date'] ??= date;
+    final rawId = copy['id']?.toString();
+    if (rawId == null || rawId.isEmpty) {
+      copy['id'] = _completionKey(habitId, date);
+    }
+    return _serializedWrite(
+      completionsBoxName,
+      () => _completionsBox.put(_completionKey(habitId, date), copy),
+    );
+  }
+
+  Future<void> removeCompletion(String habitId, String date) {
+    return _serializedWrite(
+      completionsBoxName,
+      () => _completionsBox.delete(_completionKey(habitId, date)),
+    );
+  }
+
+  // --- Tasks ---
+  List<Map<String, dynamic>> getAllTasks() {
+    return _readBoxMaps(_tasksBox);
+  }
+
+  List<Map<String, dynamic>> getTasksForDate(String date) {
+    return _readBoxMaps(_tasksBox, where: (e) => e['planned_date']?.toString() == date);
+  }
+
+  Future<void> saveTask(String id, Map<String, dynamic> data) {
+    return _serializedWrite(
+      tasksBoxName,
+      () => _tasksBox.put(id, Map<String, dynamic>.from(data)),
+    );
+  }
+
+  Future<void> deleteTask(String id) {
+    return _serializedWrite(tasksBoxName, () => _tasksBox.delete(id));
+  }
+
+  // --- Goals ---
+  List<Map<String, dynamic>> getAllGoals() {
+    return _readBoxMaps(_goalsBox);
+  }
+
+  Future<void> saveGoal(String id, Map<String, dynamic> data) {
+    return _serializedWrite(
+      goalsBoxName,
+      () => _goalsBox.put(id, Map<String, dynamic>.from(data)),
+    );
+  }
+
+  Future<void> deleteGoal(String id) {
+    return _serializedWrite(goalsBoxName, () => _goalsBox.delete(id));
+  }
+
+  // --- Notes ---
+  List<Map<String, dynamic>> getAllNotes() {
+    return _readBoxMaps(_notesBox, where: (e) => e['is_deleted'] != true);
+  }
+
+  Future<void> saveNote(String id, Map<String, dynamic> data) {
+    return _serializedWrite(
+      notesBoxName,
+      () => _notesBox.put(id, Map<String, dynamic>.from(data)),
+    );
+  }
+
+  Future<void> deleteNote(String id) {
+    return _serializedWrite(notesBoxName, () async {
+      final note = _safeMap(_notesBox.get(id));
+      if (note != null) {
+        note['is_deleted'] = true;
+        await _notesBox.put(id, note);
+      }
+    });
+  }
+
+  Future<void> purgeNote(String id) {
+    return _serializedWrite(notesBoxName, () => _notesBox.delete(id));
+  }
+
+  Future<void> deleteCompletionById(String id) {
+    return _serializedWrite(completionsBoxName, () async {
+      final keysToDelete = <dynamic>[];
+      for (final k in _completionsBox.keys) {
+        final raw = _completionsBox.get(k);
+        if (raw is Map && raw['id']?.toString() == id) {
+          keysToDelete.add(k);
+        }
+      }
+      for (final k in keysToDelete) {
+        await _completionsBox.delete(k);
+      }
+    });
+  }
+
+  Future<void> deleteRoutineById(String id) {
+    return _serializedWrite(routinesBoxName, () async {
+      final keysToDelete = <dynamic>[];
+      for (final k in _routinesBox.keys) {
+        final raw = _routinesBox.get(k);
+        if (raw is Map && raw['id']?.toString() == id) {
+          keysToDelete.add(k);
+        }
+      }
+      for (final k in keysToDelete) {
+        await _routinesBox.delete(k);
+      }
+    });
+  }
+
+  Future<void> deleteAiReport(String id) {
+    return _serializedWrite(aiReportsBoxName, () => _aiReportsBox.delete(id));
+  }
+
+  // --- Routines (Morning / Evening) ---
+  Map<String, dynamic>? getMorningStartup(String date) {
+    return _safeMap(_routinesBox.get('morning_$date'));
+  }
+
+  Future<void> saveMorningStartup(String date, Map<String, dynamic> data) {
+    return _serializedWrite(
+      routinesBoxName,
+      () => _routinesBox.put('morning_$date', Map<String, dynamic>.from(data)),
+    );
+  }
+
+  Map<String, dynamic>? getEveningShutdown(String date) {
+    return _safeMap(_routinesBox.get('evening_$date'));
+  }
+
+  Future<void> saveEveningShutdown(String date, Map<String, dynamic> data) {
+    return _serializedWrite(
+      routinesBoxName,
+      () => _routinesBox.put('evening_$date', Map<String, dynamic>.from(data)),
+    );
+  }
+
+  List<Map<String, dynamic>> getAllRoutineRecords() {
+    return _readBoxMaps(_routinesBox);
+  }
+
+  // --- AI Reports ---
+  List<Map<String, dynamic>> getAllAiReports() {
+    return _readBoxMaps(_aiReportsBox);
+  }
+
+  Future<void> saveAiReport(String id, Map<String, dynamic> data) {
+    return _serializedWrite(
+      aiReportsBoxName,
+      () => _aiReportsBox.put(id, Map<String, dynamic>.from(data)),
+    );
+  }
+
+  // --- Focus Sessions ---
+  List<Map<String, dynamic>> getAllFocusSessions() {
+    return _readBoxMaps(_focusSessionsBox);
+  }
+
+  List<Map<String, dynamic>> getFocusSessionsForDate(String date) {
+    return _readBoxMaps(
+      _focusSessionsBox,
+      where: (e) => e['session_date']?.toString() == date,
+    );
+  }
+
+  Future<void> saveFocusSession(String id, Map<String, dynamic> data) {
+    return _serializedWrite(
+      focusSessionsBoxName,
+      () => _focusSessionsBox.put(id, Map<String, dynamic>.from(data)),
+    );
+  }
+
+  Future<void> deleteFocusSession(String id) {
+    return _serializedWrite(focusSessionsBoxName, () => _focusSessionsBox.delete(id));
+  }
+
+  // --- Sync Queue ---
+  List<Map<String, dynamic>> getSyncQueue() {
+    return _readBoxMaps(_syncQueueBox);
+  }
+
+  Map<String, Map<String, dynamic>> getSyncQueueEntries() {
+    final result = <String, Map<String, dynamic>>{};
+    for (final key in _syncQueueBox.keys) {
+      final map = _safeMap(_syncQueueBox.get(key));
+      if (map != null && map.isNotEmpty) {
+        result[key.toString()] = map;
+      }
+    }
+    return result;
+  }
+
+  Future<void> addToSyncQueue(String id, Map<String, dynamic> item) {
+    return _serializedWrite(
+      syncQueueBoxName,
+      () => _syncQueueBox.put(id, Map<String, dynamic>.from(item)),
+    );
+  }
+
+  Future<void> removeFromSyncQueue(String id) {
+    return _serializedWrite(syncQueueBoxName, () => _syncQueueBox.delete(id));
+  }
+
+  Future<void> clearSyncQueue() {
+    return _serializedWrite(syncQueueBoxName, () => _syncQueueBox.clear());
+  }
+
+  // --- Preferences ---
+  dynamic getPreference(String key, {dynamic defaultValue}) {
+    return _preferencesBox.get(key, defaultValue: defaultValue);
+  }
+
+  Future<void> setPreference(String key, dynamic value) {
+    return _serializedWrite(preferencesBoxName, () => _preferencesBox.put(key, value));
+  }
+
+  Future<void> removePreference(String key) {
+    return _serializedWrite(preferencesBoxName, () => _preferencesBox.delete(key));
+  }
+
+  /// Clears all account-owned entities & pending queue for strict multi-account isolation
+  Future<void> clearAllUserData() async {
+    await Future.wait([
+      _serializedWrite(habitsBoxName, () => _habitsBox.clear()),
+      _serializedWrite(completionsBoxName, () => _completionsBox.clear()),
+      _serializedWrite(tasksBoxName, () => _tasksBox.clear()),
+      _serializedWrite(goalsBoxName, () => _goalsBox.clear()),
+      _serializedWrite(notesBoxName, () => _notesBox.clear()),
+      _serializedWrite(routinesBoxName, () => _routinesBox.clear()),
+      _serializedWrite(aiReportsBoxName, () => _aiReportsBox.clear()),
+      _serializedWrite(focusSessionsBoxName, () => _focusSessionsBox.clear()),
+      _serializedWrite(syncQueueBoxName, () => _syncQueueBox.clear()),
+      _serializedWrite(preferencesBoxName, () async {
+        await _preferencesBox.delete('last_synced_at');
+        await _preferencesBox.delete('focus_active_timer');
+        await _preferencesBox.delete('last_eod_digest_date');
+      }),
+    ]);
+  }
+}

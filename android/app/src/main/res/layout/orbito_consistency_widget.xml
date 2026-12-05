@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_consistency_container"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="#FAF8F5"
+    android:padding="14dp">
+
+    <!-- Header Row -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="ORBITO • CONSISTENCY"
+            android:textColor="#3D5A45"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_streak_count"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="0 DAYS STREAK"
+            android:textColor="#C47B2B"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- 7-Day Dots Row -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:layout_marginTop="10dp"
+        android:layout_marginBottom="8dp">
+
+        <!-- Day 1 Mon -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="M" android:textSize="10sp" android:textColor="#646B66" />
+            <TextView android:id="@+id/dot_day_1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="●" android:textSize="16sp" android:textColor="#3D5A45" />
+        </LinearLayout>
+
+        <!-- Day 2 Tue -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="T" android:textSize="10sp" android:textColor="#646B66" />
+            <TextView android:id="@+id/dot_day_2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="●" android:textSize="16sp" android:textColor="#3D5A45" />
+        </LinearLayout>
+
+        <!-- Day 3 Wed -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="W" android:textSize="10sp" android:textColor="#646B66" />
+            <TextView android:id="@+id/dot_day_3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="●" android:textSize="16sp" android:textColor="#3D5A45" />
+        </LinearLayout>
+
+        <!-- Day 4 Thu -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="T" android:textSize="10sp" android:textColor="#646B66" />
+            <TextView android:id="@+id/dot_day_4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="●" android:textSize="16sp" android:textColor="#3D5A45" />
+        </LinearLayout>
+
+        <!-- Day 5 Fri -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="F" android:textSize="10sp" android:textColor="#646B66" />
+            <TextView android:id="@+id/dot_day_5" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="●" android:textSize="16sp" android:textColor="#3D5A45" />
+        </LinearLayout>
+
+        <!-- Day 6 Sat -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="S" android:textSize="10sp" android:textColor="#646B66" />
+            <TextView android:id="@+id/dot_day_6" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="●" android:textSize="16sp" android:textColor="#3D5A45" />
+        </LinearLayout>
+
+        <!-- Day 7 Sun -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="S" android:textSize="10sp" android:textColor="#646B66" />
+            <TextView android:id="@+id/dot_day_7" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="○" android:textSize="16sp" android:textColor="#646B66" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Subtext -->
+    <TextView
+        android:id="@+id/widget_consistency_summary"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="6 of 7 days completed this week • Strong daily momentum"
+        android:textColor="#646B66"
+        android:textSize="11sp" />
+
+</LinearLayout>

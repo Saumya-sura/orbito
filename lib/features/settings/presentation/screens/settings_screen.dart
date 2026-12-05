@@ -1,0 +1,967 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+import '../../../../core/di/service_locator.dart';
+import '../../../../core/services/app_preferences_controller.dart';
+import '../../../../core/services/home_widget_service.dart';
+import '../../../../core/storage/local_storage_service.dart';
+import '../../../../core/network/supabase_service.dart';
+import '../../../../core/sync/sync_manager.dart';
+import '../../../../core/theme/color_palette.dart';
+import '../../../../shared/widgets/calm_card.dart';
+import '../widgets/cloud_auth_dialog.dart';
+import '../widgets/onboarding_dialog.dart';
+
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  late LocalStorageService _storage;
+  late SupabaseService _supabase;
+  late SyncManager _syncManager;
+  bool _isSyncing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _storage = sl<LocalStorageService>();
+    _supabase = sl<SupabaseService>();
+    _syncManager = sl<SyncManager>();
+    _syncManager.dataRevision.addListener(_onStateChanged);
+    AppPreferencesController().addListener(_onStateChanged);
+  }
+
+  void _onStateChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _syncManager.dataRevision.removeListener(_onStateChanged);
+    AppPreferencesController().removeListener(_onStateChanged);
+    super.dispose();
+  }
+
+  Future<void> _triggerManualSync() async {
+    setState(() => _isSyncing = true);
+    final success = await _syncManager.synchronize();
+    if (mounted) {
+      setState(() => _isSyncing = false);
+      final summaryText = _syncManager.lastSummary?.describe();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            success
+                ? (summaryText ?? 'Synchronization completed!')
+                : (_supabase.isAuthenticated
+                      ? (summaryText ?? 'Sync failed. Check database tables.')
+                      : 'Sync skipped: Please sign in to authenticate with Supabase.'),
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _handleSignOut() async {
+    await _syncManager.signOutCleanly();
+    if (mounted) {
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Signed out cleanly. Local cache cleared for account privacy.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _editDisplayNameDialog() async {
+    final prefs = AppPreferencesController();
+    final ctrl = TextEditingController(text: prefs.displayName);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Edit Profile Name'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(
+            labelText: 'Display Name',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              await prefs.setDisplayName(ctrl.text.trim());
+              if (ctx.mounted) Navigator.of(ctx).pop();
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+  }
+
+  String _formatLastSynced(String raw) {
+    if (raw == 'Never') return 'Never';
+    final dt = DateTime.tryParse(raw);
+    if (dt == null) return raw;
+    final diff = DateTime.now().difference(dt);
+    if (diff.inSeconds < 60) return 'Just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    return DateFormat('MMM d, h:mm a').format(dt.toLocal());
+  }
+
+  Future<void> _showAuthDialog() async {
+    final signedIn = await CloudAuthDialog.show(context);
+    if (signedIn && mounted) {
+      setState(() {});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primaryColor = isDark
+        ? CalmColors.darkPrimary
+        : CalmColors.lightPrimary;
+    final lastSync =
+        _storage
+            .getPreference('last_synced_at', defaultValue: 'Never')
+            ?.toString() ??
+        'Never';
+
+    final prefs = AppPreferencesController();
+    final isRealtime = _syncManager.isRealtimeActive;
+    final isMobile = MediaQuery.sizeOf(context).width < 800;
+
+    return Scaffold(
+      appBar: AppBar(
+        leading: isMobile
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back),
+                tooltip: 'Back to Home',
+                onPressed: () => context.go('/'),
+              )
+            : null,
+        title: const Text('Settings & Profile'),
+      ),
+      body: ListView(
+        padding: EdgeInsets.fromLTRB(20, 20, 20, isMobile ? 48 : 32),
+        children: [
+          // Profile Card
+          CalmCard(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 24,
+                  backgroundColor: isDark
+                      ? CalmColors.darkPrimaryTint
+                      : CalmColors.lightPrimaryTint,
+                  child: Text(
+                    prefs.displayInitial,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: primaryColor,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        prefs.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const Text(
+                        'Personal Life Management OS',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: Colors.grey),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(
+                    minWidth: 34,
+                    minHeight: 34,
+                  ),
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  tooltip: 'Edit Profile Name',
+                  onPressed: _editDisplayNameDialog,
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(
+                    minWidth: 34,
+                    minHeight: 34,
+                  ),
+                  icon: const Icon(Icons.auto_fix_high_outlined, size: 18),
+                  tooltip: 'Setup Wizard',
+                  onPressed: () {
+                    showDialog<void>(
+                      context: context,
+                      builder: (_) => OnboardingDialog(
+                        onCompleted: () {
+                          if (mounted) setState(() {});
+                        },
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          // Supabase Cloud Sync Card
+          CalmCard(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.cloud_sync_outlined,
+                      color: primaryColor,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Cloud Sync & Live Multi-Device',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isRealtime
+                            ? const Color(0xFF4CAF7D).withValues(alpha: 0.14)
+                            : (_supabase.isInitialized
+                                  ? Colors.green.withValues(alpha: 0.12)
+                                  : Colors.orange.withValues(alpha: 0.12)),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        isRealtime
+                            ? 'Live Sync'
+                            : (_supabase.isInitialized
+                                  ? 'Connected'
+                                  : 'Offline First'),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: isRealtime
+                              ? const Color(0xFF4CAF7D)
+                              : (_supabase.isInitialized
+                                    ? Colors.green
+                                    : Colors.orange),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Pending offline queue: ${_syncManager.pendingQueueCount} items',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton.icon(
+                      onPressed: _isSyncing ? null : _triggerManualSync,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: primaryColor,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                      ),
+                      icon: _isSyncing
+                          ? const SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.sync, size: 14),
+                      label: Text(
+                        _isSyncing ? 'Syncing...' : 'Sync Now',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    ),
+                  ],
+                ),
+                if (lastSync != 'Never') ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Last synced: ${_formatLastSynced(lastSync)}',
+                    style: const TextStyle(fontSize: 10, color: Colors.grey),
+                  ),
+                ],
+                const Divider(height: 20),
+
+                // Supabase Auth Status & Controls
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _supabase.isAuthenticated
+                              ? Icons.verified_user
+                              : Icons.no_accounts_outlined,
+                          size: 18,
+                          color: _supabase.isAuthenticated
+                              ? Colors.green
+                              : Colors.grey,
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            _supabase.isAuthenticated
+                                ? (_supabase.currentUser?.email ??
+                                      'Guest Session')
+                                : 'Not Authenticated (Local-Only)',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_supabase.isAuthenticated)
+                      TextButton(
+                        onPressed: _handleSignOut,
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        child: const Text(
+                          'Sign Out',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.redAccent,
+                          ),
+                        ),
+                      )
+                    else
+                      TextButton(
+                        onPressed: _showAuthDialog,
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        child: const Text(
+                          'Sign In',
+                          style: TextStyle(fontSize: 11),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          // Appearance & Theme Selector (#7)
+          CalmCard(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Appearance & Theme',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Switch seamlessly between Forest Sage light and Obsidian dark themes.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+                const SizedBox(height: 12),
+                AnimatedBuilder(
+                  animation: AppPreferencesController(),
+                  builder: (context, _) {
+                    final prefs = AppPreferencesController();
+                    return Row(
+                      children: [
+                        _ThemeModeOptionChip(
+                          label: 'System',
+                          icon: Icons.brightness_auto_outlined,
+                          selected: prefs.themeMode == ThemeMode.system,
+                          primaryColor: primaryColor,
+                          onTap: () => prefs.setThemeMode(ThemeMode.system),
+                        ),
+                        const SizedBox(width: 8),
+                        _ThemeModeOptionChip(
+                          label: 'Linen Light',
+                          icon: Icons.wb_sunny_outlined,
+                          selected: prefs.themeMode == ThemeMode.light,
+                          primaryColor: primaryColor,
+                          onTap: () => prefs.setThemeMode(ThemeMode.light),
+                        ),
+                        const SizedBox(width: 8),
+                        _ThemeModeOptionChip(
+                          label: 'Obsidian Dark',
+                          icon: Icons.dark_mode_outlined,
+                          selected: prefs.themeMode == ThemeMode.dark,
+                          primaryColor: primaryColor,
+                          onTap: () => prefs.setThemeMode(ThemeMode.dark),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          // Daily Ritual Reminders (#7)
+          CalmCard(
+            padding: const EdgeInsets.all(16),
+            child: AnimatedBuilder(
+              animation: AppPreferencesController(),
+              builder: (context, _) {
+                final prefs = AppPreferencesController();
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Daily Ritual Schedule',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Tap either routine below to customize your preferred startup and shutdown times.',
+                      style: TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                    const SizedBox(height: 12),
+                    Material(
+                      color: Colors.transparent,
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.wb_sunny_outlined),
+                        title: const Text('Morning Startup Routine'),
+                        subtitle: Text(
+                          'Preferred time: ${prefs.formatTimeDisplay(prefs.morningStartupTime)}',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () async {
+                          final picked = await showTimePicker(
+                            context: context,
+                            initialTime: prefs.morningStartupTime,
+                          );
+                          if (picked != null) {
+                            await prefs.setMorningStartupTime(picked);
+                          }
+                        },
+                      ),
+                    ),
+                    const Divider(),
+                    Material(
+                      color: Colors.transparent,
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.nightlight_round),
+                        title: const Text('Evening Shutdown Routine'),
+                        subtitle: Text(
+                          'Preferred time: ${prefs.formatTimeDisplay(prefs.eveningShutdownTime)}',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () async {
+                          final picked = await showTimePicker(
+                            context: context,
+                            initialTime: prefs.eveningShutdownTime,
+                          );
+                          if (picked != null) {
+                            await prefs.setEveningShutdownTime(picked);
+                          }
+                        },
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          // Unified Focus Quotas & Completion Alert Settings
+          CalmCard(
+            padding: const EdgeInsets.all(18),
+            child: AnimatedBuilder(
+              animation: AppPreferencesController(),
+              builder: (context, _) {
+                final prefs = AppPreferencesController();
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Focus Quotas & Completion Alert',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Configure your daily/weekly focus targets and completion alarm style.',
+                      style: TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Daily Focus Quota',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${prefs.dailyFocusQuotaMinutes} min',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: primaryColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Slider(
+                      value: prefs.dailyFocusQuotaMinutes.toDouble().clamp(
+                        15,
+                        360,
+                      ),
+                      min: 15,
+                      max: 360,
+                      divisions: 23,
+                      activeColor: primaryColor,
+                      label: '${prefs.dailyFocusQuotaMinutes}m',
+                      onChanged: (v) => prefs.setFocusQuotas(
+                        dailyMinutes: v.round(),
+                        weeklyMinutes: prefs.weeklyFocusQuotaMinutes,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Weekly Focus Quota',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${prefs.weeklyFocusQuotaMinutes} min',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: primaryColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Slider(
+                      value: prefs.weeklyFocusQuotaMinutes.toDouble().clamp(
+                        60,
+                        2400,
+                      ),
+                      min: 60,
+                      max: 2400,
+                      divisions: 39,
+                      activeColor: primaryColor,
+                      label: '${prefs.weeklyFocusQuotaMinutes}m',
+                      onChanged: (v) => prefs.setFocusQuotas(
+                        dailyMinutes: prefs.dailyFocusQuotaMinutes,
+                        weeklyMinutes: v.round(),
+                      ),
+                    ),
+                    const Divider(height: 20),
+                    const Text(
+                      'Completion Rhyme Style',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: FocusRhymeStyle.values.map((style) {
+                        final selected = prefs.rhymeStyle == style;
+                        return ChoiceChip(
+                          label: Text(switch (style) {
+                            FocusRhymeStyle.executive => 'Executive',
+                            FocusRhymeStyle.poetic => 'Poetic',
+                            FocusRhymeStyle.zenChimeOnly => 'Zen Chime',
+                            FocusRhymeStyle.custom => 'Custom',
+                          }, style: const TextStyle(fontSize: 11)),
+                          selected: selected,
+                          selectedColor: primaryColor.withValues(alpha: 0.18),
+                          onSelected: (_) =>
+                              prefs.setRhymeConfiguration(style: style),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 8),
+                    Material(
+                      color: Colors.transparent,
+                      child: SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: const Text(
+                          'Auto-start break after alarm dismiss',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        value: prefs.autoStartBreakOnDismiss,
+                        activeThumbColor: primaryColor,
+                        onChanged: (v) => prefs.setRhymeConfiguration(
+                          style: prefs.rhymeStyle,
+                          autoStartBreak: v,
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          // Android Home-Screen Widgets Gallery & 1-Tap Pinning
+          CalmCard(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.widgets_outlined, color: primaryColor, size: 20),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Android Home-Screen Widgets (10)',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Pin interactive Orbito widgets to check off habits/tasks in the background, launch Focus, or view Readiness telemetry.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ElevatedButton.icon(
+                      onPressed: () => _showAndroidWidgetsPicker(primaryColor),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: primaryColor,
+                        foregroundColor: Colors.white,
+                      ),
+                      icon: const Icon(Icons.add_to_home_screen, size: 16),
+                      label: const Text('Add Home Widget', style: TextStyle(fontSize: 12)),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final messenger = ScaffoldMessenger.of(context);
+                        await HomeWidgetService.syncAllWidgets();
+                        if (mounted) {
+                          messenger.showSnackBar(
+                            const SnackBar(
+                              content: Text('Synced all 10 Android home-screen widgets.'),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.refresh, size: 16),
+                      label: const Text('Refresh All', style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showAndroidWidgetsPicker(Color primaryColor) {
+    final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.72,
+          minChildSize: 0.45,
+          maxChildSize: 0.92,
+          builder: (ctx, scrollCtrl) => Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+                child: Row(
+                  children: [
+                    Icon(Icons.widgets_outlined, color: primaryColor),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text(
+                        'Add Orbito Android Widget',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.of(ctx).pop(),
+                    ),
+                  ],
+                ),
+              ),
+              if (!isAndroid)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Text(
+                      '1-tap pinning works on Android devices (Android 8.0+). On Web/Desktop you can preview the 10 available widgets below.',
+                      style: TextStyle(fontSize: 11),
+                    ),
+                  ),
+                ),
+              Expanded(
+                child: ListView.separated(
+                  controller: scrollCtrl,
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                  itemCount: HomeWidgetService.androidWidgetCatalog.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (ctx, i) {
+                    final item = HomeWidgetService.androidWidgetCatalog[i];
+                    return CalmCard(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        item.title,
+                                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                                      ),
+                                    ),
+                                    if (item.isInteractiveBackground) ...[
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: primaryColor.withValues(alpha: 0.14),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          'Background',
+                                          style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: primaryColor),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  item.subtitle,
+                                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          ElevatedButton(
+                            onPressed: () async {
+                              final ok = await HomeWidgetService.requestPinAndroidWidget(item.providerName);
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    ok
+                                        ? 'Requested launcher pin for "${item.title}".'
+                                        : (isAndroid
+                                            ? 'Your launcher does not support 1-tap pinning; add "${item.title}" from your home-screen Widgets menu.'
+                                            : 'Open Orbito on an Android phone to pin "${item.title}".'),
+                                  ),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            },
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: primaryColor,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              minimumSize: Size.zero,
+                            ),
+                            child: const Text('Pin', style: TextStyle(fontSize: 11)),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ThemeModeOptionChip extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final Color primaryColor;
+  final VoidCallback onTap;
+
+  const _ThemeModeOptionChip({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.primaryColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+          decoration: BoxDecoration(
+            color: selected
+                ? primaryColor.withValues(alpha: 0.14)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: selected
+                  ? primaryColor
+                  : Colors.grey.withValues(alpha: 0.25),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 18,
+                color: selected ? primaryColor : Colors.grey,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.bold,
+                  color: selected ? primaryColor : Colors.grey,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
