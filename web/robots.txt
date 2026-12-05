@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://saumya-sura.github.io/orbito/sitemap.xml

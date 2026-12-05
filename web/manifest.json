@@ -7,6 +7,7 @@
     "theme_color": "#3D5A45",
     "description": "Calm Personal Life Management OS with Focus Centre, Planner Time-Blocking, Habits, Notes, and J.A.R.V.I.S. Command Center.",
     "orientation": "portrait-primary",
+    "categories": ["productivity", "lifestyle", "utilities"],
     "prefer_related_applications": false,
     "icons": [
         {
