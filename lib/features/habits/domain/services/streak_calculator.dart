@@ -194,8 +194,9 @@ class StreakCalculator {
     required Habit habit,
     required List<HabitCompletion> completions,
     int days = 90,
+    DateTime? referenceDate,
   }) {
-    final now = DateTime.now();
+    final now = referenceDate ?? DateTime.now();
     final completionDates = completions
         .where((c) => c.isCompleted)
         .map((c) => c.completionDate)

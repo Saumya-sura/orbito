@@ -111,6 +111,7 @@ void main() {
         habit: testHabit,
         completions: completions,
         days: 7,
+        referenceDate: DateTime(2026, 11, 30),
       );
 
       expect(heatmap.length, 7);
