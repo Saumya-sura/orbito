@@ -370,6 +370,9 @@ class FocusTaskPeriodSummary {
   final int tasksCompleted;
   final double taskCompletionRate;
   final Map<DateTime, int> dailyFocusMinutes;
+  final int lockedInCount;
+  final int steadyCount;
+  final int distractedCount;
 
   const FocusTaskPeriodSummary({
     required this.isWeekly,
@@ -393,7 +396,15 @@ class FocusTaskPeriodSummary {
     required this.tasksCompleted,
     required this.taskCompletionRate,
     required this.dailyFocusMinutes,
+    this.lockedInCount = 0,
+    this.steadyCount = 0,
+    this.distractedCount = 0,
   });
+
+  int get ratedQualityCount => lockedInCount + steadyCount + distractedCount;
+
+  double get deepFlowRate =>
+      ratedQualityCount == 0 ? 0.0 : lockedInCount / ratedQualityCount;
 
   String get formattedDuration {
     final hours = totalFocusMinutes ~/ 60;
@@ -617,6 +628,9 @@ class FocusAnalyticsEngine {
     int pomodoroCount = 0;
     int customOwnCount = 0;
     int totalXp = 0;
+    int lockedInCount = 0;
+    int steadyCount = 0;
+    int distractedCount = 0;
 
     final dailyMinutes = <DateTime, int>{};
     final catMinutes = <String, int>{};
@@ -635,6 +649,17 @@ class FocusAnalyticsEngine {
         customOwnCount++;
       }
       totalXp += s.xpEarned;
+      switch (s.focusQuality) {
+        case 'locked_in':
+          lockedInCount++;
+          break;
+        case 'steady':
+          steadyCount++;
+          break;
+        case 'distracted':
+          distractedCount++;
+          break;
+      }
 
       final mins = s.actualDurationSeconds ~/ 60;
       dailyMinutes[day] = (dailyMinutes[day] ?? 0) + mins;
@@ -727,6 +752,9 @@ class FocusAnalyticsEngine {
       tasksCompleted: tasksCompleted,
       taskCompletionRate: taskRate,
       dailyFocusMinutes: dailyMinutes,
+      lockedInCount: lockedInCount,
+      steadyCount: steadyCount,
+      distractedCount: distractedCount,
     );
   }
 

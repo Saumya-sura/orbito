@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:orbito/core/services/app_preferences_controller.dart';
 import 'package:orbito/core/services/focus_chime_player.dart';
+import 'package:orbito/core/services/focus_soundscape_player.dart';
 import 'package:orbito/core/services/jarvis_voice_service.dart';
 import 'package:orbito/features/focus/domain/models/focus_session.dart';
 
@@ -20,8 +21,21 @@ class FocusAlarmService {
 
   Timer? _loopTimer;
   Timer? _hapticTimer;
+  bool _channelBound = false;
 
   bool get isRinging => isRingingNotifier.value;
+
+  void ensureChannelListener() {
+    if (_channelBound || kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+    _channelBound = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onExternalStopAlarm') {
+        await dismissAlarm();
+      }
+    });
+  }
 
   /// Must be invoked inside user interaction (e.g. Start Focus tap) so WebAudio is unlocked
   void warmUpAudio() {
@@ -41,6 +55,10 @@ class FocusAlarmService {
     activeRhymeNotifier.value = rhyme;
     hasPendingBreakNotifier.value = hasPendingBreak;
     isRingingNotifier.value = true;
+    ensureChannelListener();
+
+    // Pause any active ambient soundscape so completion chime & rhyme are crystal clear
+    await FocusSoundscapePlayer.stop();
 
     if (!enableAudioLoop) return;
 

@@ -1,175 +1,235 @@
 package com.example.orbito
 
 import android.app.AlarmManager
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.media.AudioAttributes
-import android.media.MediaPlayer
-import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
-import androidx.core.app.NotificationCompat
+import android.os.PowerManager
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
-    private val focusAlarmChannel = "com.example.orbito/focus_alarm"
-    private val alarmNotificationId = 9042
-    private val alarmChannelId = "orbito_focus_alarm_channel"
+    private val focusAlarmChannelName = "com.example.orbito/focus_alarm"
+    private val widgetLinksChannelName = "com.example.orbito/widget_links"
 
-    private var mediaPlayer: MediaPlayer? = null
-    private var vibrator: Vibrator? = null
+    private var focusAlarmChannel: MethodChannel? = null
+    private var widgetLinksChannel: MethodChannel? = null
+    private var pendingWidgetUri: String? = null
+
+    private fun extractWidgetUri(intent: Intent?): String? {
+        val dataStr = intent?.dataString ?: return null
+        return if (dataStr.startsWith("orbito://", ignoreCase = true) ||
+            intent.action == "es.antonborri.home_widget.action.LAUNCH"
+        ) {
+            dataStr
+        } else {
+            null
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, focusAlarmChannel)
-            .setMethodCallHandler { call, result ->
+        pendingWidgetUri = extractWidgetUri(intent)
+
+        widgetLinksChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            widgetLinksChannelName
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "startAlarm" -> {
-                        val title = call.argument<String>("title") ?: "Orbito Focus Complete"
-                        val body = call.argument<String>("body") ?: "Tap to turn off your focus completion rhyme."
-                        startPersistentAlarm(title, body)
-                        result.success(true)
-                    }
-                    "stopAlarm" -> {
-                        stopPersistentAlarm()
-                        result.success(true)
-                    }
-                    "scheduleReminder" -> {
-                        val id = call.argument<Int>("id") ?: 9101
-                        val triggerAt = call.argument<Number>("triggerAtEpochMs")?.toLong() ?: 0L
-                        val title = call.argument<String>("title") ?: "Orbito Reminder"
-                        val body = call.argument<String>("body") ?: ""
-                        val routeUri = call.argument<String>("routeUri") ?: "orbito://focus"
-                        val repeatingDaily = call.argument<Boolean>("repeatingDaily") ?: false
-                        scheduleOsReminder(id, triggerAt, title, body, routeUri, repeatingDaily)
-                        result.success(true)
-                    }
-                    "cancelReminder" -> {
-                        val id = call.argument<Int>("id") ?: 9101
-                        cancelOsReminder(id)
-                        result.success(true)
+                    "consumeInitialWidgetUri" -> {
+                        val uri = pendingWidgetUri
+                        pendingWidgetUri = null
+                        result.success(uri)
                     }
                     else -> result.notImplemented()
                 }
             }
-    }
+        }
 
-    private fun startPersistentAlarm(title: String, body: String) {
-        stopPersistentAlarm()
+        val alarmCh = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, focusAlarmChannelName)
+        focusAlarmChannel = alarmCh
+        OrbitoAlarmPlayer.onAlarmStoppedExternally = {
+            runOnUiThread {
+                focusAlarmChannel?.invokeMethod("onExternalStopAlarm", null)
+            }
+        }
 
-        // 1. Loop device alarm/ringtone stream cleanly
-        try {
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-
-            if (uri != null) {
-                mediaPlayer = MediaPlayer().apply {
-                    setDataSource(applicationContext, uri)
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
+        alarmCh.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "startAlarm" -> {
+                    val title = call.argument<String>("title") ?: "Orbito Focus Complete"
+                    val body = call.argument<String>("body") ?: "Tap to turn off your focus completion rhyme."
+                    OrbitoAlarmPlayer.startAlarm(this, title, body)
+                    result.success(true)
+                }
+                "stopAlarm" -> {
+                    OrbitoAlarmPlayer.stopAlarm(this, notifyFlutter = false)
+                    result.success(true)
+                }
+                "updateRunningFocusNotification" -> {
+                    val title = call.argument<String>("title") ?: "Orbito Focus"
+                    val isRunning = call.argument<Boolean>("isRunning") ?: true
+                    val isCountdown = call.argument<Boolean>("isCountdown") ?: true
+                    val targetEpochMs = call.argument<Number>("targetEpochMs")?.toLong() ?: 0L
+                    val remainingSecs = call.argument<Int>("remainingSecs") ?: 0
+                    OrbitoAlarmPlayer.updateRunningFocusNotification(
+                        this,
+                        title,
+                        isRunning,
+                        isCountdown,
+                        targetEpochMs,
+                        remainingSecs
                     )
-                    isLooping = true
-                    prepare()
-                    start()
+                    result.success(true)
+                }
+                "cancelRunningFocusNotification" -> {
+                    OrbitoAlarmPlayer.cancelRunningFocusNotification(this)
+                    result.success(true)
+                }
+                "startAmbientSound" -> {
+                    val kind = call.argument<String>("kind") ?: "off"
+                    val volume = (call.argument<Number>("volume")?.toFloat() ?: 0.45f)
+                    OrbitoAmbientAudio.start(kind, volume)
+                    result.success(true)
+                }
+                "stopAmbientSound" -> {
+                    OrbitoAmbientAudio.stop()
+                    result.success(true)
+                }
+                "setAmbientVolume" -> {
+                    val volume = (call.argument<Number>("volume")?.toFloat() ?: 0.45f)
+                    OrbitoAmbientAudio.setVolume(volume)
+                    result.success(true)
+                }
+                "scheduleReminder" -> {
+                    val id = call.argument<Int>("id") ?: 9101
+                    val triggerAt = call.argument<Number>("triggerAtEpochMs")?.toLong() ?: 0L
+                    val title = call.argument<String>("title") ?: "Orbito Reminder"
+                    val body = call.argument<String>("body") ?: ""
+                    val routeUri = call.argument<String>("routeUri") ?: "orbito://focus"
+                    val repeatingDaily = call.argument<Boolean>("repeatingDaily") ?: false
+                    val actionType = call.argument<String>("actionType") ?: "notification"
+                    scheduleOsReminder(id, triggerAt, title, body, routeUri, repeatingDaily, actionType)
+                    result.success(true)
+                }
+                "cancelReminder" -> {
+                    val id = call.argument<Int>("id") ?: 9101
+                    cancelOsReminder(id)
+                    result.success(true)
+                }
+                "getBackgroundHealthStatus" -> {
+                    result.success(getBackgroundHealthStatus())
+                }
+                "requestExactAlarmPermission" -> {
+                    requestExactAlarmPermission()
+                    result.success(true)
+                }
+                "requestIgnoreBatteryOptimizations" -> {
+                    requestIgnoreBatteryOptimizations()
+                    result.success(true)
+                }
+                "openAppNotificationSettings" -> {
+                    openAppNotificationSettings()
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun getBackgroundHealthStatus(): Map<String, Boolean> {
+        val exactAlarmAllowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                (getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
+            } catch (_: Exception) {
+                true
+            }
+        } else {
+            true
+        }
+        val batteryUnrestricted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                (getSystemService(Context.POWER_SERVICE) as PowerManager)
+                    .isIgnoringBatteryOptimizations(packageName)
+            } catch (_: Exception) {
+                true
+            }
+        } else {
+            true
+        }
+        val notificationsAllowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                    .areNotificationsEnabled()
+            } catch (_: Exception) {
+                true
+            }
+        } else {
+            true
+        }
+        return mapOf(
+            "exactAlarmAllowed" to exactAlarmAllowed,
+            "batteryUnrestricted" to batteryUnrestricted,
+            "notificationsAllowed" to notificationsAllowed
+        )
+    }
+
+    private fun requestExactAlarmPermission() {
+        try {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:$packageName")
                 }
             }
-        } catch (_: Exception) {
-            // Safely continue with TTS rhyme + persistent notification
-        }
-
-        // 2. Repeating gentle pulse vibration
-        try {
-            val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val manager = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-                manager.defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-            }
-            vibrator = vib
-            val pattern = longArrayOf(0, 450, 350, 450, 1000)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vib.vibrate(VibrationEffect.createWaveform(pattern, 0))
-            } else {
-                @Suppress("DEPRECATION")
-                vib.vibrate(pattern, 0)
-            }
-        } catch (_: Exception) {
-        }
-
-        // 3. Persistent non-dismissible system notification
-        try {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val channel = NotificationChannel(
-                    alarmChannelId,
-                    "Focus Completion Alarm",
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = "Persistent focus completion rhyme alarm until tapped off"
-                    enableVibration(true)
-                }
-                nm.createNotificationChannel(channel)
-            }
-
-            val launchIntent = Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-            val pendingIntent = PendingIntent.getActivity(
-                this,
-                0,
-                launchIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            val notification = NotificationCompat.Builder(this, alarmChannelId)
-                .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle(title)
-                .setContentText(body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                .setPriority(NotificationCompat.PRIORITY_MAX)
-                .setCategory(NotificationCompat.CATEGORY_ALARM)
-                .setOngoing(true)
-                .setAutoCancel(false)
-                .setContentIntent(pendingIntent)
-                .build()
-
-            nm.notify(alarmNotificationId, notification)
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
         } catch (_: Exception) {
         }
     }
 
-    private fun stopPersistentAlarm() {
+    private fun requestIgnoreBatteryOptimizations() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
         try {
-            mediaPlayer?.let {
-                if (it.isPlaying) it.stop()
-                it.release()
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:$packageName")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            mediaPlayer = null
+            startActivity(intent)
         } catch (_: Exception) {
+            try {
+                val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(fallback)
+            } catch (_: Exception) {
+            }
         }
+    }
 
+    private fun openAppNotificationSettings() {
         try {
-            vibrator?.cancel()
-            vibrator = null
-        } catch (_: Exception) {
-        }
-
-        try {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.cancel(alarmNotificationId)
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
         } catch (_: Exception) {
         }
     }
@@ -180,7 +240,8 @@ class MainActivity : FlutterActivity() {
         title: String,
         body: String,
         routeUri: String,
-        repeatingDaily: Boolean
+        repeatingDaily: Boolean,
+        actionType: String = "notification"
     ) {
         if (triggerAtMs <= 0L) return
         try {
@@ -190,6 +251,7 @@ class MainActivity : FlutterActivity() {
                 putExtra("title", title)
                 putExtra("body", body)
                 putExtra("routeUri", routeUri)
+                putExtra("actionType", actionType)
             }
             val pi = PendingIntent.getBroadcast(
                 applicationContext,
@@ -234,8 +296,18 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val uri = extractWidgetUri(intent) ?: return
+        pendingWidgetUri = uri
+        widgetLinksChannel?.invokeMethod("onWidgetUri", uri)
+    }
+
     override fun onDestroy() {
-        stopPersistentAlarm()
+        OrbitoAlarmPlayer.onAlarmStoppedExternally = null
+        OrbitoAlarmPlayer.stopAlarm(this, notifyFlutter = false)
+        OrbitoAmbientAudio.stop()
         super.onDestroy()
     }
 }

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -305,6 +306,133 @@ void main() {
         ],
       );
       expect(savedData['goal_1_title'], 'Ship Landing Page (10d)');
+    });
+
+    test('processes quick capture queue, direct-ID toggles, and live focus Chronometer state', () async {
+      final tempDir = Directory.systemTemp.createTempSync('orbito_hw_v2_');
+      final savedData = <String, dynamic>{};
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (call) async {
+        return tempDir.path;
+      });
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(const MethodChannel('home_widget'), (call) async {
+        if (call.method == 'saveWidgetData' && call.arguments is Map) {
+          final args = call.arguments as Map;
+          savedData[args['id'].toString()] = args['data'];
+        } else if (call.method == 'getWidgetData' && call.arguments is Map) {
+          final id = (call.arguments as Map)['id'].toString();
+          return savedData[id] ?? (call.arguments as Map)['defaultValue'];
+        }
+        return true;
+      });
+
+      final storage = LocalStorageService();
+      await storage.init();
+
+      try {
+        final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+        await storage.saveHabit(
+          'h_scroll_4',
+          Habit(
+            id: 'h_scroll_4',
+            title: 'Evening Stretching',
+            iconName: DayPart.evening.habitIconKey,
+            startDate: DateTime.now(),
+            createdAt: DateTime.now(),
+          ).toMap(),
+        );
+
+        await HomeWidgetService.syncAllWidgets(storageOverride: storage);
+        final habitJson = jsonDecode(savedData['habit_items_json'] as String) as List;
+        expect(habitJson.any((e) => e['id'] == 'h_scroll_4' && e['dayPart'] == 'evening'), isTrue);
+
+        // Background capture queued from translucent popup
+        savedData['pending_quick_captures'] = jsonEncode([
+          {
+            'text': 'Deploy production release at 5pm',
+            'dayPart': 'evening',
+            'urgent': true,
+          },
+        ]);
+
+        await HomeWidgetService.handleBackgroundAction(
+          Uri.parse('orbito://bg/process_captures'),
+          storageOverride: storage,
+        );
+        expect(savedData['pending_quick_captures'], '[]');
+        final tasks = storage.getTasksForDate(today);
+        final createdTask = tasks.firstWhere(
+          (t) => t['title'] == 'Deploy production release',
+        );
+        expect(createdTask['priority'], 'urgent');
+        expect(createdTask['due_time'], 'evening');
+        final createdId = createdTask['id'] as String;
+
+        // Direct ID toggles work on scrolled/filtered rows
+        await HomeWidgetService.handleBackgroundAction(
+          Uri.parse('orbito://bg/toggle_habit?id=h_scroll_4'),
+          storageOverride: storage,
+        );
+        expect(storage.getCompletion('h_scroll_4', today), isNotNull);
+
+        await HomeWidgetService.handleBackgroundAction(
+          Uri.parse('orbito://bg/toggle_task?id=$createdId'),
+          storageOverride: storage,
+        );
+        final toggled = storage.getTasksForDate(today).firstWhere((t) => t['id'] == createdId);
+        expect(toggled['status'], 'completed');
+
+        // Live Focus Chronometer state persistence
+        await HomeWidgetService.updateFocusTimerState(
+          hasActiveSession: true,
+          isRunning: true,
+          isCountdown: true,
+          remainingSeconds: 1500,
+          phaseTargetEpochMs: DateTime.now().add(const Duration(minutes: 25)).millisecondsSinceEpoch,
+          taskTitle: 'Deep Architecture',
+        );
+        expect(savedData['focus_timer_active'], isTrue);
+        expect(savedData['focus_timer_title'], 'Deep Architecture');
+
+        // Background widget controls (Pause, Resume, +5m)
+        final targetMs = DateTime.now().add(const Duration(minutes: 25)).millisecondsSinceEpoch;
+        await storage.setPreference('focus_active_timer', {
+          'hasActiveSession': true,
+          'isRunning': true,
+          'isBreakPhase': false,
+          'mode': 'pomodoro',
+          'subMode': 'pomodoroCycle',
+          'taskTitle': 'Widget Flow Test',
+          'displaySeconds': 1500,
+          'totalPlannedSeconds': 1500,
+          'phaseStartedAtMs': DateTime.now().millisecondsSinceEpoch,
+          'phaseTargetEndAtMs': targetMs,
+        });
+
+        await HomeWidgetService.handleBackgroundAction(
+          Uri.parse('orbito://bg/focus_pause'),
+          storageOverride: storage,
+        );
+        expect(savedData['focus_timer_running'], isFalse);
+
+        await HomeWidgetService.handleBackgroundAction(
+          Uri.parse('orbito://bg/focus_add5'),
+          storageOverride: storage,
+        );
+        expect((savedData['focus_timer_remaining_secs'] as int) >= 1790, isTrue);
+
+        await HomeWidgetService.handleBackgroundAction(
+          Uri.parse('orbito://bg/focus_resume'),
+          storageOverride: storage,
+        );
+        expect(savedData['focus_timer_running'], isTrue);
+      } finally {
+        try {
+          tempDir.deleteSync(recursive: true);
+        } catch (_) {}
+      }
     });
   });
 }

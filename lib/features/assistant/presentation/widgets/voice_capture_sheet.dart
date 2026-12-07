@@ -15,11 +15,17 @@ import 'package:orbito/shared/widgets/calm_card.dart';
 import 'package:orbito/shared/widgets/priority_chip.dart';
 import 'package:orbito/core/services/jarvis_voice_service.dart';
 import 'package:uuid/uuid.dart';
+import 'voice_modulation_bars.dart';
 
 class VoiceCaptureSheet extends StatefulWidget {
   final Function() onItemsCommitted;
+  final bool autoStartListening;
 
-  const VoiceCaptureSheet({super.key, required this.onItemsCommitted});
+  const VoiceCaptureSheet({
+    super.key,
+    required this.onItemsCommitted,
+    this.autoStartListening = false,
+  });
 
   @override
   State<VoiceCaptureSheet> createState() => _VoiceCaptureSheetState();
@@ -29,7 +35,9 @@ class _VoiceCaptureSheetState extends State<VoiceCaptureSheet>
     with SingleTickerProviderStateMixin {
   late AnimationController _pulseController;
   final TextEditingController _transcriptController = TextEditingController();
-  bool _isListening = true;
+  bool _isListening = false;
+  bool _manualStopRequested = false;
+  String? _voiceError;
   List<ParsedVoiceItem> _parsedItems = [];
   bool _isProcessing = false;
 
@@ -47,9 +55,17 @@ class _VoiceCaptureSheetState extends State<VoiceCaptureSheet>
       duration: const Duration(milliseconds: 1400),
     )..repeat(reverse: true);
 
-    // Initial default prompt
-    _transcriptController.text = _exampleSpokenPhrases[0];
-    _analyzeTranscript(_transcriptController.text);
+    if (widget.autoStartListening) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_isListening) {
+          _toggleListening();
+        }
+      });
+    } else {
+      // Initial default prompt
+      _transcriptController.text = _exampleSpokenPhrases[0];
+      _analyzeTranscript(_transcriptController.text);
+    }
   }
 
   @override
@@ -62,20 +78,31 @@ class _VoiceCaptureSheetState extends State<VoiceCaptureSheet>
 
   Future<void> _toggleListening() async {
     if (_isListening) {
+      _manualStopRequested = true;
       await JarvisVoiceService().stopListening();
-      if (mounted) setState(() => _isListening = false);
+      if (mounted) {
+        setState(() => _isListening = false);
+        _analyzeTranscript(_transcriptController.text);
+      }
     } else {
+      _manualStopRequested = false;
       if (mounted) {
         setState(() {
           _isListening = true;
+          _voiceError = null;
           _transcriptController.clear();
+          _parsedItems = [];
         });
       }
-      await JarvisVoiceService().startListening(
+      final started = await JarvisVoiceService().startListening(
         onResult: (words) {
           if (mounted) {
             setState(() {
-              _transcriptController.text = words;
+              _voiceError = null;
+              _transcriptController.value = TextEditingValue(
+                text: words,
+                selection: TextSelection.collapsed(offset: words.length),
+              );
             });
             _analyzeTranscript(words);
           }
@@ -83,13 +110,44 @@ class _VoiceCaptureSheetState extends State<VoiceCaptureSheet>
         onFinal: (words) {
           if (mounted) {
             setState(() {
-              _transcriptController.text = words;
+              _voiceError = null;
+              _transcriptController.value = TextEditingValue(
+                text: words,
+                selection: TextSelection.collapsed(offset: words.length),
+              );
               _isListening = false;
             });
             _analyzeTranscript(words);
           }
         },
+        onStop: () {
+          if (mounted && _isListening) {
+            final hadSpeech = _transcriptController.text.trim().isNotEmpty;
+            setState(() {
+              _isListening = false;
+              if (!hadSpeech && !_manualStopRequested && _voiceError == null) {
+                _voiceError =
+                    'No speech detected — tap the mic and speak clearly, or type / pick an example below.';
+              }
+            });
+          }
+        },
+        onError: (err) {
+          if (mounted) {
+            setState(() {
+              _isListening = false;
+              _voiceError = err;
+            });
+          }
+        },
       );
+      if (!started && mounted && _isListening) {
+        setState(() {
+          _isListening = false;
+          _voiceError ??= JarvisVoiceService().speechErrorNotifier.value ??
+              'Microphone could not start. Check permissions or type below.';
+        });
+      }
     }
   }
 
@@ -267,13 +325,23 @@ class _VoiceCaptureSheetState extends State<VoiceCaptureSheet>
           ),
           const SizedBox(height: 16),
 
-          // Calm Pulse Waveform
+          // Calm Pulse Waveform (reacts to live voice/mic modulation level)
           Center(
             child: AnimatedBuilder(
-              animation: _pulseController,
+              animation: Listenable.merge([
+                _pulseController,
+                JarvisVoiceService().voiceLevelNotifier,
+              ]),
               builder: (context, child) {
-                final scale = 1.0 + (_pulseController.value * 0.18);
-                final alpha = 0.15 - (_pulseController.value * 0.08);
+                final voiceLevel = JarvisVoiceService().voiceLevelNotifier.value;
+                final scale = _isListening
+                    ? 1.0 + (_pulseController.value * 0.16) + (voiceLevel * 0.22)
+                    : 1.0 + (_pulseController.value * 0.12);
+                final alpha = _isListening
+                    ? (0.24 + (voiceLevel * 0.18) - (_pulseController.value * 0.08)).clamp(0.1, 0.5)
+                    : 0.14 - (_pulseController.value * 0.06);
+                final activeColor =
+                    _isListening ? Colors.redAccent : primaryColor;
 
                 return Stack(
                   alignment: Alignment.center,
@@ -282,31 +350,45 @@ class _VoiceCaptureSheetState extends State<VoiceCaptureSheet>
                       width: 80 * scale,
                       height: 80 * scale,
                       decoration: BoxDecoration(
-                        color: primaryColor.withValues(alpha: alpha),
+                        color: activeColor.withValues(alpha: alpha),
                         shape: BoxShape.circle,
                       ),
                     ),
-                    InkWell(
-                      onTap: _toggleListening,
-                      customBorder: const CircleBorder(),
-                      child: Container(
-                        width: 58,
-                        height: 58,
-                        decoration: BoxDecoration(
-                          color: _isListening ? primaryColor : Colors.grey,
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: primaryColor.withValues(alpha: 0.3),
-                              blurRadius: 12,
-                              spreadRadius: 2,
+                    Semantics(
+                      button: true,
+                      label: _isListening
+                          ? 'Stop voice capture'
+                          : 'Start voice capture',
+                      child: InkWell(
+                        onTap: _toggleListening,
+                        customBorder: const CircleBorder(),
+                        child: Container(
+                          width: 58,
+                          height: 58,
+                          decoration: BoxDecoration(
+                            color: _isListening
+                                ? Colors.redAccent
+                                : primaryColor.withValues(alpha: 0.16),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: activeColor.withValues(alpha: 0.55),
+                              width: 1.5,
                             ),
-                          ],
-                        ),
-                        child: Icon(
-                          _isListening ? Icons.mic : Icons.mic_off,
-                          color: Colors.white,
-                          size: 26,
+                            boxShadow: [
+                              BoxShadow(
+                                color: activeColor.withValues(
+                                  alpha: _isListening ? 0.42 : 0.18,
+                                ),
+                                blurRadius: _isListening ? 16 + (voiceLevel * 10) : 10,
+                                spreadRadius: _isListening ? 3 + (voiceLevel * 2) : 1,
+                              ),
+                            ],
+                          ),
+                          child: Icon(
+                            _isListening ? Icons.mic : Icons.mic_none,
+                            color: _isListening ? Colors.white : primaryColor,
+                            size: 26,
+                          ),
                         ),
                       ),
                     ),
@@ -315,7 +397,60 @@ class _VoiceCaptureSheetState extends State<VoiceCaptureSheet>
               },
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 8),
+          Center(
+            child: _isListening
+                ? AnimatedBuilder(
+                    animation: Listenable.merge([
+                      _pulseController,
+                      JarvisVoiceService().voiceLevelNotifier,
+                    ]),
+                    builder: (context, _) {
+                      return Column(
+                        children: [
+                          VoiceModulationBars(
+                            level: JarvisVoiceService().voiceLevelNotifier.value,
+                            phase: _pulseController.value,
+                            active: true,
+                            color: Colors.redAccent,
+                            barCount: 9,
+                            maxHeight: 16,
+                          ),
+                          const SizedBox(height: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.redAccent.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: Colors.redAccent.withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: const Text(
+                              'Listening... speak naturally (tap mic to stop)',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Colors.redAccent,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  )
+                : Text(
+                    'Tap mic to dictate',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: isDark ? Colors.white54 : Colors.black45,
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 12),
 
           // Speech Transcript Input Box
           Container(
@@ -341,6 +476,26 @@ class _VoiceCaptureSheetState extends State<VoiceCaptureSheet>
             ),
           ),
           const SizedBox(height: 10),
+
+          if (_voiceError != null) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.amber.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.amber.withValues(alpha: 0.4)),
+              ),
+              child: Text(
+                _voiceError!,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: isDark ? Colors.amberAccent : Colors.amber.shade900,
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
 
           // Quick Example Chips
           SingleChildScrollView(

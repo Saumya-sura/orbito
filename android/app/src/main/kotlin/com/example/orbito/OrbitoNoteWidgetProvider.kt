@@ -3,10 +3,9 @@ package com.example.orbito
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.SharedPreferences
-import android.net.Uri
 import android.widget.RemoteViews
-import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetProvider
+import org.json.JSONArray
 
 class OrbitoNoteWidgetProvider : HomeWidgetProvider() {
     override fun onUpdate(
@@ -15,24 +14,42 @@ class OrbitoNoteWidgetProvider : HomeWidgetProvider() {
         appWidgetIds: IntArray,
         widgetData: SharedPreferences
     ) {
-        for (appWidgetId in appWidgetIds) {
-            val views = RemoteViews(context.packageName, R.layout.orbito_note_widget).apply {
-                val title = widgetData.getString("note_title", "Knowledge Base")
-                val tag = widgetData.getString("note_tag", "#second_brain")
-                val content = widgetData.getString("note_content", "No notes saved yet. Tap to capture your first insight.")
-                val updated = widgetData.getString("note_updated", "Tap to open Notes")
+        val catalogRaw = widgetData.getString("notes_catalog_json", "[]") ?: "[]"
 
+        for (appWidgetId in appWidgetIds) {
+            val selectedId = widgetData.getString("note_selected_id_$appWidgetId", "") ?: ""
+            var title = widgetData.getString("note_title", "Knowledge Base")
+            var tag = widgetData.getString("note_tag", "#second_brain")
+            var content = widgetData.getString("note_content", "No notes saved yet. Tap to capture your first insight.")
+            var updated = widgetData.getString("note_updated", "Tap to open Notes")
+
+            if (selectedId.isNotEmpty()) {
+                try {
+                    val arr = JSONArray(catalogRaw)
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        if (obj.optString("id") == selectedId) {
+                            title = obj.optString("title", title)
+                            tag = obj.optString("tag", tag)
+                            content = obj.optString("content", content)
+                            updated = obj.optString("updated", updated)
+                            break
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
+            val views = RemoteViews(context.packageName, R.layout.orbito_note_widget).apply {
                 setTextViewText(R.id.widget_note_title, title)
                 setTextViewText(R.id.widget_note_tag, tag)
                 setTextViewText(R.id.widget_note_content, content)
                 setTextViewText(R.id.widget_note_updated, updated)
 
-                val openNotesIntent = HomeWidgetLaunchIntent.getActivity(
-                    context,
-                    MainActivity::class.java,
-                    Uri.parse("orbito://notes")
+                setOnClickPendingIntent(
+                    R.id.widget_note_container,
+                    OrbitoWidgetIntents.activity(context, "orbito://notes")
                 )
-                setOnClickPendingIntent(R.id.widget_note_container, openNotesIntent)
             }
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }

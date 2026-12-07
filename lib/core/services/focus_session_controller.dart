@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import 'package:orbito/core/di/service_locator.dart';
 import 'package:orbito/core/services/app_preferences_controller.dart';
 import 'package:orbito/core/services/focus_alarm_service.dart';
+import 'package:orbito/core/services/focus_soundscape_player.dart';
 import 'package:orbito/core/services/home_widget_service.dart';
 import 'package:orbito/core/services/os_reminder_service.dart';
 import 'package:orbito/core/services/web_focus_bridge.dart';
@@ -83,17 +84,27 @@ class FocusSessionController extends ChangeNotifier {
     super.notifyListeners();
   }
 
+  @visibleForTesting
+  static String formatBrowserTabTitle(FocusTimerSnapshot snap) {
+    if (!snap.hasActiveSession) {
+      return 'Orbito — Personal Life OS';
+    }
+    final h = snap.displaySeconds ~/ 3600;
+    final m = ((snap.displaySeconds % 3600) ~/ 60).toString().padLeft(2, '0');
+    final s = (snap.displaySeconds % 60).toString().padLeft(2, '0');
+    final clock = h > 0 ? '$h:$m:$s' : '$m:$s';
+    final prefix = !snap.isRunning
+        ? '⏸'
+        : (snap.isBreakPhase
+            ? '☕'
+            : (snap.subMode == FocusSubMode.openFlowStopwatch ? '🌊' : '🍅'));
+    final label = snap.isBreakPhase ? 'Rest Break' : snap.taskTitle;
+    return '$prefix $clock • $label — Orbito';
+  }
+
   void _syncBrowserTabTitle() {
     if (!kIsWeb) return;
-    if (!_snapshot.hasActiveSession) {
-      WebFocusBridge.setTabTitle('Orbito — Personal Life OS');
-      return;
-    }
-    final mins = (_snapshot.displaySeconds ~/ 60).toString().padLeft(2, '0');
-    final secs = (_snapshot.displaySeconds % 60).toString().padLeft(2, '0');
-    final prefix = _snapshot.isRunning ? '' : '⏸ ';
-    final label = _snapshot.isBreakPhase ? 'Rest Break' : _snapshot.taskTitle;
-    WebFocusBridge.setTabTitle('$prefix$mins:$secs • $label — Orbito');
+    WebFocusBridge.setTabTitle(formatBrowserTabTitle(_snapshot));
   }
 
   /// Launches a structured Pomodoro session (e.g., 25/5 or 50/10 across N rounds)
@@ -146,6 +157,45 @@ class FocusSessionController extends ChangeNotifier {
 
     _startTicking();
     _persistActiveTimer();
+    notifyListeners();
+  }
+
+  /// Adds extra minutes to an active countdown timer (and updates widget/alarm/notification).
+  void extendSessionMinutes(int minutes) {
+    if (!_snapshot.hasActiveSession || minutes <= 0) return;
+    if (_snapshot.subMode == FocusSubMode.openFlowStopwatch && !_snapshot.isBreakPhase) {
+      return;
+    }
+    final addSecs = minutes * 60;
+    if (_phaseTargetEndAt != null) {
+      _phaseTargetEndAt = _phaseTargetEndAt!.add(Duration(seconds: addSecs));
+    }
+    _snapshot = FocusTimerSnapshot(
+      hasActiveSession: _snapshot.hasActiveSession,
+      isRunning: _snapshot.isRunning,
+      isBreakPhase: _snapshot.isBreakPhase,
+      mode: _snapshot.mode,
+      subMode: _snapshot.subMode,
+      focusCategory: _snapshot.focusCategory,
+      taskTitle: _snapshot.taskTitle,
+      connectedTaskId: _snapshot.connectedTaskId,
+      displaySeconds: _snapshot.displaySeconds + addSecs,
+      totalPlannedSeconds: _snapshot.totalPlannedSeconds + addSecs,
+      totalFocusedSecondsSoFar: _snapshot.totalFocusedSecondsSoFar,
+      currentRound: _snapshot.currentRound,
+      totalRounds: _snapshot.totalRounds,
+      pomodoroFocusMinutes: _snapshot.pomodoroFocusMinutes,
+      pomodoroBreakMinutes: _snapshot.pomodoroBreakMinutes,
+    );
+    _persistActiveTimer();
+    notifyListeners();
+  }
+
+  /// Stamps focus quality (`locked_in` | `steady` | `distracted`) onto a completed session.
+  Future<void> recordFocusQuality(FocusSession session, String quality) async {
+    if (!session.isCompleted || !sl.isRegistered<FocusRepository>()) return;
+    final updated = session.copyWith(focusQuality: quality);
+    await sl<FocusRepository>().saveSession(updated);
     notifyListeners();
   }
 
@@ -721,17 +771,48 @@ class FocusSessionController extends ChangeNotifier {
       'pausedAtMs': _pausedAt?.millisecondsSinceEpoch,
     });
 
-    if (_snapshot.isRunning && !_snapshot.isBreakPhase && _phaseTargetEndAt != null) {
+    if (_snapshot.isRunning && _phaseTargetEndAt != null) {
       await OsReminderService.scheduleFocusEndReminder(
         targetEnd: _phaseTargetEndAt!,
-        taskTitle: _snapshot.taskTitle,
+        taskTitle: _snapshot.isBreakPhase ? 'Rest Break' : _snapshot.taskTitle,
+        isBreak: _snapshot.isBreakPhase,
       );
     }
+
+    final isCountdown =
+        _snapshot.subMode != FocusSubMode.openFlowStopwatch || _snapshot.isBreakPhase;
+
+    await OsReminderService.updateRunningFocusNotification(
+      title: _snapshot.isBreakPhase ? 'Rest Break • ${_snapshot.taskTitle}' : _snapshot.taskTitle,
+      isRunning: _snapshot.isRunning,
+      isCountdown: isCountdown,
+      targetEpochMs: _phaseTargetEndAt?.millisecondsSinceEpoch ?? 0,
+      remainingSecs: _snapshot.displaySeconds,
+    );
+
+    await HomeWidgetService.updateFocusTimerState(
+      hasActiveSession: _snapshot.hasActiveSession,
+      isRunning: _snapshot.isRunning,
+      isCountdown: isCountdown,
+      remainingSeconds: _snapshot.displaySeconds,
+      phaseTargetEpochMs: _phaseTargetEndAt?.millisecondsSinceEpoch,
+      phaseStartEpochMs: _phaseStartedAt?.millisecondsSinceEpoch,
+      taskTitle: _snapshot.isBreakPhase ? 'Rest Break' : _snapshot.taskTitle,
+    );
   }
 
   Future<void> _clearPersistedTimer() async {
-    if (!sl.isRegistered<LocalStorageService>()) return;
-    await sl<LocalStorageService>().removePreference('focus_active_timer');
+    if (sl.isRegistered<LocalStorageService>()) {
+      await sl<LocalStorageService>().removePreference('focus_active_timer');
+    }
+    await FocusSoundscapePlayer.stop();
+    await OsReminderService.cancelRunningFocusNotification();
+    await HomeWidgetService.updateFocusTimerState(
+      hasActiveSession: false,
+      isRunning: false,
+      isCountdown: true,
+      remainingSeconds: 0,
+    );
   }
 
   static DateTime? _dtFromMs(dynamic raw) {

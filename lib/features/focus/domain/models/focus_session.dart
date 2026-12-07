@@ -192,6 +192,7 @@ class FocusSession extends Equatable {
   final DateTime startedAt;
   final DateTime completedAt;
   final bool isCompleted;
+  final String? focusQuality; // 'locked_in' | 'steady' | 'distracted'
 
   const FocusSession({
     required this.id,
@@ -210,7 +211,30 @@ class FocusSession extends Equatable {
     required this.startedAt,
     required this.completedAt,
     this.isCompleted = true,
+    this.focusQuality,
   });
+
+  FocusSession copyWith({String? focusQuality}) {
+    return FocusSession(
+      id: id,
+      mode: mode,
+      subMode: subMode,
+      focusCategory: focusCategory,
+      taskTitle: taskTitle,
+      connectedTaskId: connectedTaskId,
+      plannedDurationSeconds: plannedDurationSeconds,
+      actualDurationSeconds: actualDurationSeconds,
+      pomodoroRoundsCompleted: pomodoroRoundsCompleted,
+      achievedTagId: achievedTagId,
+      achievedTagName: achievedTagName,
+      xpEarned: xpEarned,
+      sessionDate: sessionDate,
+      startedAt: startedAt,
+      completedAt: completedAt,
+      isCompleted: isCompleted,
+      focusQuality: focusQuality ?? this.focusQuality,
+    );
+  }
 
   int get focusedMinutes => (actualDurationSeconds / 60).round();
   double get exactMinutes => actualDurationSeconds / 60.0;
@@ -233,6 +257,7 @@ class FocusSession extends Equatable {
       'started_at': startedAt.toIso8601String(),
       'completed_at': completedAt.toIso8601String(),
       'is_completed': isCompleted,
+      if (focusQuality != null) 'focus_quality': focusQuality,
     };
   }
 
@@ -262,6 +287,7 @@ class FocusSession extends Equatable {
       startedAt: started,
       completedAt: completed,
       isCompleted: map['is_completed'] != false,
+      focusQuality: map['focus_quality']?.toString(),
     );
   }
 

@@ -3,9 +3,7 @@ package com.example.orbito
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.SharedPreferences
-import android.net.Uri
 import android.widget.RemoteViews
-import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetProvider
 
 class OrbitoGoalsWidgetProvider : HomeWidgetProvider() {
@@ -35,12 +33,10 @@ class OrbitoGoalsWidgetProvider : HomeWidgetProvider() {
                 setTextViewText(R.id.widget_goal_2_progress, goal2Progress)
                 setTextViewText(R.id.widget_goal_2_milestone, goal2Milestone)
 
-                val openGoalsIntent = HomeWidgetLaunchIntent.getActivity(
-                    context,
-                    MainActivity::class.java,
-                    Uri.parse("orbito://goals")
+                setOnClickPendingIntent(
+                    R.id.widget_goals_container,
+                    OrbitoWidgetIntents.activity(context, "orbito://goals")
                 )
-                setOnClickPendingIntent(R.id.widget_goals_container, openGoalsIntent)
             }
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }

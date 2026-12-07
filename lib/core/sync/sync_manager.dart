@@ -621,7 +621,20 @@ class SyncManager {
             );
         break;
       default:
-        await client.from(table).upsert(data);
+        try {
+          await client.from(table).upsert(data);
+        } catch (e) {
+          if (table == 'focus_sessions' &&
+              data.containsKey('focus_quality') &&
+              (e.toString().contains('focus_quality') ||
+                  e.toString().contains('PGRST204'))) {
+            final fallback = Map<String, dynamic>.from(data)
+              ..remove('focus_quality');
+            await client.from(table).upsert(fallback);
+          } else {
+            rethrow;
+          }
+        }
         break;
     }
   }
@@ -679,6 +692,11 @@ class SyncManager {
         final normalized = _normalizeRow(raw, dateFields: dateFields);
         final local = localById[id];
         if (shouldPreferRemote(local, normalized, timestampFields: timestampFields)) {
+          if (table == 'focus_sessions' &&
+              normalized['focus_quality'] == null &&
+              local?['focus_quality'] != null) {
+            normalized['focus_quality'] = local!['focus_quality'];
+          }
           await saveLocal(id, normalized);
           merged++;
         }

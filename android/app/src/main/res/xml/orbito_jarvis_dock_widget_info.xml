@@ -1,8 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:minWidth="250dp"
-    android:minHeight="60dp"
+    android:minHeight="56dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="1"
+    android:minResizeWidth="220dp"
+    android:minResizeHeight="50dp"
     android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/orbito_jarvis_dock_widget"
-    android:resizeMode="horizontal"
+    android:previewLayout="@layout/orbito_jarvis_dock_widget"
+    android:previewImage="@drawable/preview_widget_jarvis_dock"
+    android:description="@string/widget_desc_jarvis_dock"
+    android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen" />

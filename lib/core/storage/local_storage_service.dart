@@ -125,6 +125,36 @@ class LocalStorageService {
     debugPrint('LocalStorageService: All Hive boxes initialized successfully.');
   }
 
+  /// Closes & re-opens Hive boxes so writes made by a background Android widget isolate appear in UI memory.
+  Future<void> reloadFromDisk() async {
+    try {
+      await Future.wait([
+        if (_habitsBox.isOpen) _habitsBox.close(),
+        if (_completionsBox.isOpen) _completionsBox.close(),
+        if (_tasksBox.isOpen) _tasksBox.close(),
+        if (_goalsBox.isOpen) _goalsBox.close(),
+        if (_notesBox.isOpen) _notesBox.close(),
+        if (_routinesBox.isOpen) _routinesBox.close(),
+        if (_aiReportsBox.isOpen) _aiReportsBox.close(),
+        if (_focusSessionsBox.isOpen) _focusSessionsBox.close(),
+        if (_syncQueueBox.isOpen) _syncQueueBox.close(),
+        if (_preferencesBox.isOpen) _preferencesBox.close(),
+      ]);
+      _habitsBox = await Hive.openBox<Map>(habitsBoxName);
+      _completionsBox = await Hive.openBox<Map>(completionsBoxName);
+      _tasksBox = await Hive.openBox<Map>(tasksBoxName);
+      _goalsBox = await Hive.openBox<Map>(goalsBoxName);
+      _notesBox = await Hive.openBox<Map>(notesBoxName);
+      _routinesBox = await Hive.openBox<Map>(routinesBoxName);
+      _aiReportsBox = await Hive.openBox<Map>(aiReportsBoxName);
+      _focusSessionsBox = await Hive.openBox<Map>(focusSessionsBoxName);
+      _syncQueueBox = await Hive.openBox<Map>(syncQueueBoxName);
+      _preferencesBox = await Hive.openBox(preferencesBoxName);
+    } catch (e) {
+      debugPrint('LocalStorageService reloadFromDisk warning: $e');
+    }
+  }
+
   // --- Habits ---
   List<Map<String, dynamic>> getAllHabits() {
     return _readBoxMaps(_habitsBox);

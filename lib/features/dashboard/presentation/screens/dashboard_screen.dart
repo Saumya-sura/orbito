@@ -22,6 +22,7 @@ import 'package:orbito/features/planner/domain/models/task_item.dart';
 import 'package:orbito/features/assistant/domain/services/voice_briefing_generator.dart';
 import 'package:orbito/features/assistant/presentation/widgets/audio_briefing_player_sheet.dart';
 import 'package:orbito/features/assistant/presentation/widgets/jarvis_console_dialog.dart';
+import 'package:orbito/features/assistant/presentation/widgets/voice_capture_sheet.dart';
 import 'package:orbito/features/assistant/domain/models/ghost_task.dart';
 import 'package:orbito/features/assistant/domain/services/next_best_action_engine.dart';
 import 'package:orbito/features/assistant/presentation/widgets/ghost_task_triage_dialog.dart';
@@ -69,19 +70,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Map<String, double> _habitRates = {};
   bool _syncBannerDismissed = false;
 
+  int _lastWidgetActionSeq = 0;
+
   @override
   void initState() {
     super.initState();
     _storage = sl<LocalStorageService>();
     FocusAlarmService().isRingingNotifier.addListener(_onAlarmChanged);
     AppPreferencesController().addListener(_onAlarmChanged);
+    HomeWidgetService.pendingWidgetActionNotifier.addListener(_onWidgetActionChanged);
     if (sl.isRegistered<SyncManager>()) {
       sl<SyncManager>().dataRevision.addListener(_onAlarmChanged);
     }
     _loadData();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkOnboardingAndEveningDigest();
-      _handleInitialAction(widget.initialAction);
+      final pending = HomeWidgetService.pendingWidgetActionNotifier.value;
+      if (pending != null && pending.seq != _lastWidgetActionSeq) {
+        _lastWidgetActionSeq = pending.seq;
+        _handleInitialAction(pending.action);
+      } else {
+        _handleInitialAction(widget.initialAction);
+      }
     });
   }
 
@@ -95,10 +105,31 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  void _onWidgetActionChanged() {
+    final pending = HomeWidgetService.pendingWidgetActionNotifier.value;
+    if (pending == null || pending.seq == _lastWidgetActionSeq || !mounted) return;
+    _lastWidgetActionSeq = pending.seq;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _handleInitialAction(pending.action);
+    });
+  }
+
   void _handleInitialAction(String? action) {
     if (!mounted || action == null) return;
     if (action == 'jarvis') {
-      _openJarvisConsole();
+      _openJarvisConsole(autoStartListening: false);
+    } else if (action == 'jarvis_listen') {
+      _openJarvisConsole(autoStartListening: true);
+    } else if (action == 'voice_capture') {
+      showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (ctx) => VoiceCaptureSheet(
+          onItemsCommitted: _loadData,
+          autoStartListening: true,
+        ),
+      );
     } else if (action == 'capture') {
       showModalBottomSheet(
         context: context,
@@ -117,6 +148,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void dispose() {
     FocusAlarmService().isRingingNotifier.removeListener(_onAlarmChanged);
     AppPreferencesController().removeListener(_onAlarmChanged);
+    HomeWidgetService.pendingWidgetActionNotifier.removeListener(_onWidgetActionChanged);
     if (sl.isRegistered<SyncManager>()) {
       sl<SyncManager>().dataRevision.removeListener(_onAlarmChanged);
     }
@@ -317,13 +349,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _loadData();
   }
 
-  void _openJarvisConsole() {
+  void _openJarvisConsole({bool autoStartListening = false}) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => JarvisConsoleDialog(
         onStateModified: _loadData,
+        autoStartListening: autoStartListening,
       ),
     );
   }

@@ -4,10 +4,9 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#FAF8F5"
-    android:padding="16dp">
+    android:background="@drawable/widget_card_light"
+    android:padding="13dp">
 
-    <!-- Header -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -21,8 +20,10 @@
             android:layout_weight="1"
             android:text="ORBITO • SECOND BRAIN"
             android:textColor="#3D5A45"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+            android:textSize="10.5sp"
+            android:textStyle="bold"
+            android:maxLines="1"
+            android:ellipsize="end" />
 
         <TextView
             android:id="@+id/widget_note_tag"
@@ -30,48 +31,48 @@
             android:layout_height="wrap_content"
             android:text="#architecture"
             android:textColor="#5B6A82"
-            android:textSize="11sp" />
+            android:textSize="10.5sp"
+            android:maxLines="1" />
     </LinearLayout>
 
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:background="#E8E3DA"
-        android:layout_marginTop="8dp"
-        android:layout_marginBottom="8dp" />
+        android:layout_marginTop="6dp"
+        android:layout_marginBottom="6dp" />
 
-    <!-- Note Title -->
     <TextView
         android:id="@+id/widget_note_title"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="System Architecture Notes"
         android:textColor="#1C1F1D"
-        android:textSize="14sp"
+        android:textSize="13.5sp"
         android:textStyle="bold"
         android:maxLines="1"
         android:ellipsize="end" />
 
-    <!-- Note Body Snippet -->
     <TextView
         android:id="@+id/widget_note_content"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Microservices routed via Ingress-NGINX to local cluster pods. TLS rotation automated via Cert-Manager."
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:text="Tap to open and capture your second brain notes and architectures."
         android:textColor="#646B66"
-        android:textSize="12sp"
-        android:layout_marginTop="4dp"
+        android:textSize="11.5sp"
+        android:layout_marginTop="3dp"
         android:maxLines="3"
         android:ellipsize="end" />
 
-    <!-- Note Footer / Timestamp -->
     <TextView
         android:id="@+id/widget_note_updated"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Pinned from Knowledge Base"
+        android:text="Updated today • Tap to open Notes"
         android:textColor="#959C97"
         android:textSize="10sp"
-        android:layout_marginTop="6dp" />
-
+        android:layout_marginTop="4dp"
+        android:maxLines="1"
+        android:ellipsize="end" />
 </LinearLayout>

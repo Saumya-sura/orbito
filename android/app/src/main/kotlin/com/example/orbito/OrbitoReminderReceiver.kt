@@ -12,12 +12,28 @@ import androidx.core.app.NotificationCompat
 
 class OrbitoReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val actionType = intent.getStringExtra("actionType") ?: "notification"
+        if (actionType == "midnight_widget_reset") {
+            try {
+                OrbitoWidgetIntents.background(context, "orbito://bg/refresh").send()
+            } catch (_: Exception) {
+            }
+            return
+        }
+
         val title = intent.getStringExtra("title") ?: "Orbito Reminder"
         val body = intent.getStringExtra("body") ?: "Time to check in with Orbito."
         val notificationId = intent.getIntExtra("notificationId", 9101)
         val routeUri = intent.getStringExtra("routeUri") ?: "orbito://focus"
-        val channelId = "orbito_scheduled_reminders"
 
+        // Focus work or break completion in background/screen-off rings continuously until Stop is tapped
+        if (actionType == "focus_alarm" || notificationId == 9101) {
+            OrbitoAlarmPlayer.cancelRunningFocusNotification(context)
+            OrbitoAlarmPlayer.startAlarm(context, title, body)
+            return
+        }
+
+        val channelId = "orbito_scheduled_reminders"
         try {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

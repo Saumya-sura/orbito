@@ -210,8 +210,12 @@ CREATE TABLE IF NOT EXISTS public.focus_sessions (
     session_date DATE NOT NULL DEFAULT CURRENT_DATE,
     started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     completed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    is_completed BOOLEAN NOT NULL DEFAULT TRUE
+    is_completed BOOLEAN NOT NULL DEFAULT TRUE,
+    focus_quality TEXT
 );
+
+ALTER TABLE public.focus_sessions
+    ADD COLUMN IF NOT EXISTS focus_quality TEXT;
 
 -- 12. Insights Analysis Reports (100% deterministic local engine, schema-matched to AiReport.toMap())
 CREATE TABLE IF NOT EXISTS public.ai_analysis_reports (

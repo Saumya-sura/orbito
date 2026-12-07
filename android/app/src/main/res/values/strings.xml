@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_desc_quick_capture">1-tap Quick Capture, Voice Braindump, Ask J.A.R.V.I.S. (auto-listen), and Daily Rituals.</string>
+    <string name="widget_desc_jarvis_dock">HUD command bar with live J.A.R.V.I.S. Voice Listen, Focus Sprint, and Planner shortcuts.</string>
+    <string name="widget_desc_habits">Check off today\'s active habits right from your home screen with live progress.</string>
+    <string name="widget_desc_tasks">Toggle today\'s top priorities done directly on your home screen.</string>
+    <string name="widget_desc_focus">Track daily Focus quota and launch Pomodoro or Solo Focus in one tap.</string>
+    <string name="widget_desc_readiness">Live Readiness %, Next Best Action, daily counts, and 1-tap Ask J.A.R.V.I.S.</string>
+    <string name="widget_desc_goals">Track weekly, custom-sprint, and monthly Strategic Goals and next milestones.</string>
+    <string name="widget_desc_consistency">7-day consistency dot heatmap and active unbroken habit streak.</string>
+    <string name="widget_desc_note">Displays your pinned Second Brain Knowledge Base note and opens Notes on tap.</string>
+    <string name="widget_desc_read_later">Surfaces saved Read-Later articles with reading-time estimate.</string>
+</resources>

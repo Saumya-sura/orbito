@@ -3,10 +3,7 @@ package com.example.orbito
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.SharedPreferences
-import android.net.Uri
 import android.widget.RemoteViews
-import es.antonborri.home_widget.HomeWidgetBackgroundIntent
-import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetProvider
 
 class OrbitoReadinessWidgetProvider : HomeWidgetProvider() {
@@ -30,19 +27,17 @@ class OrbitoReadinessWidgetProvider : HomeWidgetProvider() {
 
                 setOnClickPendingIntent(
                     R.id.widget_readiness_container,
-                    HomeWidgetLaunchIntent.getActivity(
-                        context,
-                        MainActivity::class.java,
-                        Uri.parse("orbito://action/open")
-                    )
+                    OrbitoWidgetIntents.activity(context, "orbito://action/open")
+                )
+
+                setOnClickPendingIntent(
+                    R.id.widget_readiness_jarvis_btn,
+                    OrbitoWidgetIntents.activity(context, "orbito://jarvis?listen=true")
                 )
 
                 setOnClickPendingIntent(
                     R.id.widget_readiness_refresh,
-                    HomeWidgetBackgroundIntent.getBroadcast(
-                        context,
-                        Uri.parse("orbito://bg/refresh")
-                    )
+                    OrbitoWidgetIntents.background(context, "orbito://bg/refresh")
                 )
             }
             appWidgetManager.updateAppWidget(appWidgetId, views)

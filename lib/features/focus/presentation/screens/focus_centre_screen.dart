@@ -17,7 +17,9 @@ import '../../data/repositories/focus_repository.dart';
 import '../../domain/models/focus_session.dart';
 import '../../domain/services/focus_gamification_engine.dart';
 import '../widgets/focus_reactor_dial.dart';
+import '../widgets/focus_soundscape_strip.dart';
 import '../widgets/focus_task_period_summary_card.dart';
+import '../widgets/focus_zen_overlay.dart';
 
 class FocusCentreScreen extends StatefulWidget {
   final String? initialMode;
@@ -432,7 +434,34 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                   const SizedBox(height: 20),
                 ],
 
-                // Radial Reactor Chronograph
+                // Radial Reactor Chronograph + Zen/StandBy toggle
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        foregroundColor: dialAccent,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(Icons.fullscreen, size: 17),
+                      label: const Text(
+                        'Zen / StandBy',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          PageRouteBuilder<void>(
+                            pageBuilder: (_, _, _) => const FocusZenOverlay(),
+                            transitionsBuilder: (_, anim, _, child) =>
+                                FadeTransition(opacity: anim, child: child),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
                 FocusReactorDial(
                   progress: isSessionActive ? snap.progress : 0.0,
                   formattedTime: _formatClock(activeDisplaySecs),
@@ -443,6 +472,10 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                   isOpenFlow: snap.subMode == FocusSubMode.openFlowStopwatch,
                   accentColor: dialAccent,
                 ),
+                const SizedBox(height: 12),
+
+                // Ambient Soundscape Selector & Waveform Bar (#3 + D)
+                FocusSoundscapeStrip(accentColor: dialAccent),
                 const SizedBox(height: 12),
 
                 // Projected Tag & Persistent Rhyme Indicator
@@ -631,6 +664,17 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                         icon: Icon(snap.isRunning ? Icons.pause : Icons.play_arrow, size: 18),
                         label: Text(snap.isRunning ? 'Pause' : 'Resume'),
                       ),
+                      if (snap.subMode != FocusSubMode.openFlowStopwatch ||
+                          snap.isBreakPhase)
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: dialAccent,
+                            side: BorderSide(color: dialAccent.withValues(alpha: 0.45)),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          ),
+                          onPressed: () => _controller.extendSessionMinutes(5),
+                          child: const Text('+5m'),
+                        ),
                       if (snap.isBreakPhase)
                         ElevatedButton.icon(
                           style: ElevatedButton.styleFrom(

@@ -41,6 +41,8 @@ class AppPreferencesController extends ChangeNotifier {
   String _customFocusRhyme = '';
   bool _autoStartBreakOnDismiss = false;
   bool _enableNotifications = true;
+  double _jarvisVoicePitch = 1.0;
+  double _jarvisVoiceSpeed = 0.5;
 
   /// Optional cloud push hook wired by service locator / SyncManager
   VoidCallback? onCloudPreferencesChanged;
@@ -62,6 +64,8 @@ class AppPreferencesController extends ChangeNotifier {
   String get customFocusRhyme => _customFocusRhyme;
   bool get autoStartBreakOnDismiss => _autoStartBreakOnDismiss;
   bool get enableNotifications => _enableNotifications;
+  double get jarvisVoicePitch => _jarvisVoicePitch;
+  double get jarvisVoiceSpeed => _jarvisVoiceSpeed;
 
   LocalStorageService? get _storage =>
       sl.isRegistered<LocalStorageService>() ? sl<LocalStorageService>() : null;
@@ -95,6 +99,12 @@ class AppPreferencesController extends ChangeNotifier {
         s.getPreference('auto_start_break_after_alarm', defaultValue: false) == true;
     _enableNotifications =
         s.getPreference('enable_notifications', defaultValue: true) != false;
+    _jarvisVoicePitch =
+        ((s.getPreference('jarvis_voice_pitch', defaultValue: 1.0) as num?)?.toDouble() ?? 1.0)
+            .clamp(0.6, 1.4);
+    _jarvisVoiceSpeed =
+        ((s.getPreference('jarvis_voice_speed', defaultValue: 0.5) as num?)?.toDouble() ?? 0.5)
+            .clamp(0.3, 0.85);
 
     OsReminderService.syncDailyRitualReminders(
       morning: _morningStartupTime,
@@ -132,6 +142,8 @@ class AppPreferencesController extends ChangeNotifier {
     _customFocusRhyme = '';
     _autoStartBreakOnDismiss = false;
     _enableNotifications = true;
+    _jarvisVoicePitch = 1.0;
+    _jarvisVoiceSpeed = 0.5;
 
     await Future.wait([
       _storage?.removePreference('display_name') ?? Future.value(),
@@ -145,6 +157,8 @@ class AppPreferencesController extends ChangeNotifier {
       _storage?.removePreference('custom_focus_rhyme') ?? Future.value(),
       _storage?.removePreference('auto_start_break_after_alarm') ?? Future.value(),
       _storage?.removePreference('enable_notifications') ?? Future.value(),
+      _storage?.removePreference('jarvis_voice_pitch') ?? Future.value(),
+      _storage?.removePreference('jarvis_voice_speed') ?? Future.value(),
     ]);
 
     OsReminderService.syncDailyRitualReminders(
@@ -225,6 +239,22 @@ class AppPreferencesController extends ChangeNotifier {
     await _storage?.setPreference('enable_notifications', enabled);
     notifyListeners();
     if (notifyCloud) onCloudPreferencesChanged?.call();
+  }
+
+  /// Persists J.A.R.V.I.S. vocal pitch & pacing modulation preferences
+  Future<void> setJarvisVoiceModulation({
+    double? pitch,
+    double? speed,
+  }) async {
+    if (pitch != null) {
+      _jarvisVoicePitch = pitch.clamp(0.6, 1.4);
+      await _storage?.setPreference('jarvis_voice_pitch', _jarvisVoicePitch);
+    }
+    if (speed != null) {
+      _jarvisVoiceSpeed = speed.clamp(0.3, 0.85);
+      await _storage?.setPreference('jarvis_voice_speed', _jarvisVoiceSpeed);
+    }
+    notifyListeners();
   }
 
   /// Applies cloud-pulled user preferences without re-triggering an upload loop

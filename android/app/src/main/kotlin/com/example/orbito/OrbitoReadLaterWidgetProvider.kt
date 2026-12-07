@@ -3,9 +3,7 @@ package com.example.orbito
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.SharedPreferences
-import android.net.Uri
 import android.widget.RemoteViews
-import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetProvider
 
 class OrbitoReadLaterWidgetProvider : HomeWidgetProvider() {
@@ -27,12 +25,10 @@ class OrbitoReadLaterWidgetProvider : HomeWidgetProvider() {
                 setTextViewText(R.id.widget_read_later_title, title)
                 setTextViewText(R.id.widget_read_later_subtext, subtext)
 
-                val launchIntent = HomeWidgetLaunchIntent.getActivity(
-                    context,
-                    MainActivity::class.java,
-                    Uri.parse("orbito://action/read_later")
+                setOnClickPendingIntent(
+                    R.id.widget_read_later_container,
+                    OrbitoWidgetIntents.activity(context, "orbito://notes")
                 )
-                setOnClickPendingIntent(R.id.widget_read_later_container, launchIntent)
             }
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }

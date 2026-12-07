@@ -62,7 +62,19 @@ class FocusRepository {
     if (_supabase.isInitialized && _supabase.isAuthenticated && _supabase.currentUser != null) {
       try {
         map['user_id'] = _supabase.currentUser!.id;
-        await _supabase.client!.from('focus_sessions').upsert(map);
+        try {
+          await _supabase.client!.from('focus_sessions').upsert(map);
+        } catch (e) {
+          if (map.containsKey('focus_quality') &&
+              (e.toString().contains('focus_quality') ||
+                  e.toString().contains('PGRST204'))) {
+            final fallback = Map<String, dynamic>.from(map)
+              ..remove('focus_quality');
+            await _supabase.client!.from('focus_sessions').upsert(fallback);
+          } else {
+            rethrow;
+          }
+        }
       } catch (_) {
         await _storage.addToSyncQueue('focus_${session.id}', {
           'table': 'focus_sessions',

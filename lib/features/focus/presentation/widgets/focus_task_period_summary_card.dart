@@ -316,6 +316,79 @@ class _FocusTaskPeriodSummaryCardState
             }),
           ],
 
+          // Flow Quality Breakdown (#1 Focus Quality Analytics)
+          if (summary.ratedQualityCount > 0) ...[
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'FLOW QUALITY BREAKDOWN',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.9,
+                      color: secondaryText,
+                    ),
+                  ),
+                ),
+                Text(
+                  '${(summary.deepFlowRate * 100).round()}% Locked In',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: CalmColors.success,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(5),
+              child: SizedBox(
+                height: 8,
+                child: Row(
+                  children: [
+                    if (summary.lockedInCount > 0)
+                      Expanded(
+                        flex: summary.lockedInCount,
+                        child: Container(color: CalmColors.success),
+                      ),
+                    if (summary.steadyCount > 0)
+                      Expanded(
+                        flex: summary.steadyCount,
+                        child: Container(color: const Color(0xFFD4A253)),
+                      ),
+                    if (summary.distractedCount > 0)
+                      Expanded(
+                        flex: summary.distractedCount,
+                        child: Container(color: const Color(0xFFD97757)),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                _QualityPill(
+                  label: '🔥 Locked In (${summary.lockedInCount})',
+                  color: CalmColors.success,
+                ),
+                _QualityPill(
+                  label: '⚖️ Steady (${summary.steadyCount})',
+                  color: const Color(0xFFD4A253),
+                ),
+                _QualityPill(
+                  label: '⚡ Distracted (${summary.distractedCount})',
+                  color: const Color(0xFFD97757),
+                ),
+              ],
+            ),
+          ],
+
           const Divider(height: 24),
 
           // Monthly Focus & Task Calendar Heatmap
@@ -657,6 +730,33 @@ class _SummaryKpiBox extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _QualityPill extends StatelessWidget {
+  final String label;
+  final Color color;
+
+  const _QualityPill({required this.label, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          color: color,
+        ),
       ),
     );
   }

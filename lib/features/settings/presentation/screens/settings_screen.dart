@@ -5,11 +5,13 @@ import 'package:intl/intl.dart';
 import '../../../../core/di/service_locator.dart';
 import '../../../../core/services/app_preferences_controller.dart';
 import '../../../../core/services/home_widget_service.dart';
+import '../../../../core/services/os_reminder_service.dart';
 import '../../../../core/storage/local_storage_service.dart';
 import '../../../../core/network/supabase_service.dart';
 import '../../../../core/sync/sync_manager.dart';
 import '../../../../core/theme/color_palette.dart';
 import '../../../../shared/widgets/calm_card.dart';
+import '../widgets/android_widget_preview.dart';
 import '../widgets/cloud_auth_dialog.dart';
 import '../widgets/onboarding_dialog.dart';
 
@@ -20,20 +22,38 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends State<SettingsScreen>
+    with WidgetsBindingObserver {
   late LocalStorageService _storage;
   late SupabaseService _supabase;
   late SyncManager _syncManager;
   bool _isSyncing = false;
+  AndroidBackgroundHealth _bgHealth = const AndroidBackgroundHealth();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _storage = sl<LocalStorageService>();
     _supabase = sl<SupabaseService>();
     _syncManager = sl<SyncManager>();
     _syncManager.dataRevision.addListener(_onStateChanged);
     AppPreferencesController().addListener(_onStateChanged);
+    _refreshBackgroundHealth();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshBackgroundHealth();
+    }
+  }
+
+  Future<void> _refreshBackgroundHealth() async {
+    final health = await OsReminderService.getBackgroundHealthStatus();
+    if (mounted) {
+      setState(() => _bgHealth = health);
+    }
   }
 
   void _onStateChanged() {
@@ -42,6 +62,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _syncManager.dataRevision.removeListener(_onStateChanged);
     AppPreferencesController().removeListener(_onStateChanged);
     super.dispose();
@@ -697,6 +718,75 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ),
                     ),
+                    if (!kIsWeb &&
+                        defaultTargetPlatform == TargetPlatform.android) ...[
+                      const Divider(height: 20),
+                      Row(
+                        children: [
+                          Icon(
+                            _bgHealth.allHealthy
+                                ? Icons.verified_user_outlined
+                                : Icons.battery_alert_outlined,
+                            size: 16,
+                            color: _bgHealth.allHealthy
+                                ? CalmColors.success
+                                : const Color(0xFFD97706),
+                          ),
+                          const SizedBox(width: 6),
+                          const Expanded(
+                            child: Text(
+                              'Background Alarm Health',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Recheck Android permissions',
+                            visualDensity: VisualDensity.compact,
+                            iconSize: 16,
+                            onPressed: _refreshBackgroundHealth,
+                            icon: const Icon(Icons.refresh_rounded),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      _AndroidHealthRow(
+                        label: 'Exact Focus Alarms',
+                        healthy: _bgHealth.exactAlarmAllowed,
+                        okText: 'Allowed',
+                        fixText: 'Allow',
+                        onFix: () async {
+                          await OsReminderService.requestExactAlarmPermission();
+                          await _refreshBackgroundHealth();
+                        },
+                      ),
+                      const SizedBox(height: 6),
+                      _AndroidHealthRow(
+                        label: 'Unrestricted Battery',
+                        healthy: _bgHealth.batteryUnrestricted,
+                        okText: 'Unrestricted',
+                        fixText: 'Exempt',
+                        onFix: () async {
+                          await OsReminderService.requestIgnoreBatteryOptimizations();
+                          await _refreshBackgroundHealth();
+                        },
+                      ),
+                      const SizedBox(height: 6),
+                      _AndroidHealthRow(
+                        label: 'Lock-Screen Notifications',
+                        healthy: _bgHealth.notificationsAllowed,
+                        okText: 'Enabled',
+                        fixText: 'Enable',
+                        onFix: () async {
+                          await OsReminderService.openAppNotificationSettings();
+                          await _refreshBackgroundHealth();
+                        },
+                      ),
+                    ],
                   ],
                 );
               },
@@ -822,75 +912,116 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   controller: scrollCtrl,
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                   itemCount: HomeWidgetService.androidWidgetCatalog.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  separatorBuilder: (_, _) => const SizedBox(height: 12),
                   itemBuilder: (ctx, i) {
                     final item = HomeWidgetService.androidWidgetCatalog[i];
                     return CalmCard(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      child: Row(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Flexible(
-                                      child: Text(
-                                        item.title,
-                                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                                    Wrap(
+                                      crossAxisAlignment: WrapCrossAlignment.center,
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      children: [
+                                        Text(
+                                          item.title,
+                                          style: const TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Colors.grey.withValues(alpha: 0.16),
+                                            borderRadius: BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            item.cellSizeLabel,
+                                            style: const TextStyle(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                        if (item.isInteractiveBackground)
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: primaryColor.withValues(alpha: 0.14),
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              'Interactive',
+                                              style: TextStyle(
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: primaryColor,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      item.subtitle,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: Colors.grey,
                                       ),
                                     ),
-                                    if (item.isInteractiveBackground) ...[
-                                      const SizedBox(width: 6),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: primaryColor.withValues(alpha: 0.14),
-                                          borderRadius: BorderRadius.circular(6),
-                                        ),
-                                        child: Text(
-                                          'Background',
-                                          style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: primaryColor),
-                                        ),
-                                      ),
-                                    ],
                                   ],
                                 ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  item.subtitle,
-                                  style: const TextStyle(fontSize: 11, color: Colors.grey),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          ElevatedButton(
-                            onPressed: () async {
-                              final ok = await HomeWidgetService.requestPinAndroidWidget(item.providerName);
-                              if (!mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    ok
-                                        ? 'Requested launcher pin for "${item.title}".'
-                                        : (isAndroid
-                                            ? 'Your launcher does not support 1-tap pinning; add "${item.title}" from your home-screen Widgets menu.'
-                                            : 'Open Orbito on an Android phone to pin "${item.title}".'),
+                              ),
+                              const SizedBox(width: 8),
+                              ElevatedButton(
+                                onPressed: () async {
+                                  final ok = await HomeWidgetService.requestPinAndroidWidget(
+                                    item.providerName,
+                                  );
+                                  if (!mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        ok
+                                            ? 'Requested launcher pin for "${item.title}".'
+                                            : (isAndroid
+                                                ? 'Your launcher does not support 1-tap pinning; add "${item.title}" from your home-screen Widgets menu.'
+                                                : 'Open Orbito on an Android phone to pin "${item.title}".'),
+                                      ),
+                                      behavior: SnackBarBehavior.floating,
+                                    ),
+                                  );
+                                },
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: primaryColor,
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
                                   ),
-                                  behavior: SnackBarBehavior.floating,
+                                  minimumSize: Size.zero,
                                 ),
-                              );
-                            },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: primaryColor,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                              minimumSize: Size.zero,
-                            ),
-                            child: const Text('Pin', style: TextStyle(fontSize: 11)),
+                                child: const Text('Pin', style: TextStyle(fontSize: 11)),
+                              ),
+                            ],
                           ),
+                          const SizedBox(height: 10),
+                          AndroidWidgetPreviewCard(providerName: item.providerName),
                         ],
                       ),
                     );
@@ -962,6 +1093,69 @@ class _ThemeModeOptionChip extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _AndroidHealthRow extends StatelessWidget {
+  final String label;
+  final bool healthy;
+  final String okText;
+  final String fixText;
+  final VoidCallback onFix;
+
+  const _AndroidHealthRow({
+    required this.label,
+    required this.healthy,
+    required this.okText,
+    required this.fixText,
+    required this.onFix,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = healthy ? CalmColors.success : const Color(0xFFD97706);
+    return Row(
+      children: [
+        Icon(
+          healthy ? Icons.check_circle_outline : Icons.warning_amber_rounded,
+          size: 14,
+          color: color,
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11.5),
+          ),
+        ),
+        const SizedBox(width: 6),
+        if (healthy)
+          Text(
+            okText,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          )
+        else
+          TextButton(
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              foregroundColor: color,
+            ),
+            onPressed: onFix,
+            child: Text(
+              fixText,
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+            ),
+          ),
+      ],
     );
   }
 }

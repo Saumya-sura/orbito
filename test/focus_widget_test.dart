@@ -7,6 +7,8 @@ import 'package:orbito/core/network/supabase_service.dart';
 import 'package:orbito/core/services/app_preferences_controller.dart';
 import 'package:orbito/core/services/focus_alarm_service.dart';
 import 'package:orbito/core/services/focus_session_controller.dart';
+import 'package:orbito/core/services/home_widget_service.dart';
+import 'package:orbito/core/services/os_reminder_service.dart';
 import 'package:orbito/core/storage/local_storage_service.dart';
 import 'package:orbito/core/sync/sync_manager.dart';
 import 'package:orbito/features/focus/data/repositories/focus_repository.dart';
@@ -14,7 +16,9 @@ import 'package:orbito/features/focus/domain/models/focus_session.dart';
 import 'package:orbito/features/focus/presentation/screens/focus_centre_screen.dart';
 import 'package:orbito/features/focus/presentation/widgets/focus_completion_alarm_dialog.dart';
 import 'package:orbito/features/focus/presentation/widgets/focus_reactor_dial.dart';
+import 'package:orbito/features/focus/presentation/widgets/focus_soundscape_strip.dart';
 import 'package:orbito/features/focus/presentation/widgets/focus_task_period_summary_card.dart';
+import 'package:orbito/features/focus/presentation/widgets/focus_zen_overlay.dart';
 import 'package:orbito/features/goals/domain/models/goal.dart';
 import 'package:orbito/features/goals/domain/models/goal_milestone.dart';
 import 'package:orbito/features/goals/presentation/widgets/goal_card.dart';
@@ -31,6 +35,7 @@ import 'package:orbito/features/planner/domain/models/task_item.dart';
 import 'package:orbito/features/planner/presentation/widgets/morning_startup_dialog.dart';
 import 'package:orbito/features/planner/presentation/widgets/task_tile.dart';
 import 'package:orbito/features/settings/presentation/screens/settings_screen.dart';
+import 'package:orbito/features/settings/presentation/widgets/android_widget_preview.dart';
 import 'package:orbito/features/settings/presentation/widgets/cloud_auth_dialog.dart';
 import 'package:orbito/features/settings/presentation/widgets/onboarding_dialog.dart';
 import 'package:orbito/shared/models/common_enums.dart';
@@ -288,6 +293,10 @@ void main() {
     await tester.tap(find.text('Add Home Widget'));
     await tester.pumpAndSettle();
     expect(find.text('Add Orbito Android Widget'), findsOneWidget);
+    expect(find.text('Quick Capture & Ask J.A.R.V.I.S.'), findsOneWidget);
+    expect(find.text('Ask JARVIS'), findsOneWidget);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -450));
+    await tester.pumpAndSettle();
     expect(find.text("Today's Habits"), findsOneWidget);
     await tester.tap(find.byIcon(Icons.close));
     await tester.pumpAndSettle();
@@ -617,5 +626,258 @@ void main() {
     expect(find.text('Orbito Cloud Sync'), findsOneWidget);
     expect(find.text('Create Account'), findsOneWidget);
     expect(find.text('Sign In & Sync'), findsOneWidget);
+  });
+
+  testWidgets('AndroidWidgetPreviewCard renders all 10 widgets cleanly at 360px & routes JARVIS auto-listen',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    expect(
+      HomeWidgetService.resolveWidgetRoute(Uri.parse('orbito://jarvis?listen=true')),
+      '/?action=jarvis_listen',
+    );
+    expect(
+      HomeWidgetService.resolveWidgetRoute(Uri.parse('orbito://jarvis')),
+      '/?action=jarvis',
+    );
+    expect(
+      HomeWidgetService.resolveWidgetRoute(Uri.parse('orbito://capture?mic=true')),
+      '/?action=voice_capture',
+    );
+    expect(
+      HomeWidgetService.resolveWidgetRoute(Uri.parse('orbito://capture')),
+      '/?action=capture',
+    );
+    expect(
+      HomeWidgetService.resolveWidgetRoute(Uri.parse('orbito://focus?mode=pomodoro')),
+      '/focus?mode=pomodoro',
+    );
+    expect(
+      HomeWidgetService.resolveWidgetRoute(Uri.parse('orbito://habits')),
+      '/habits',
+    );
+
+    HomeWidgetService.triggerLaunchAction('jarvis_listen');
+    expect(HomeWidgetService.pendingWidgetActionNotifier.value?.action, 'jarvis_listen');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              children: HomeWidgetService.androidWidgetCatalog
+                  .map(
+                    (item) => Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: AndroidWidgetPreviewCard(providerName: item.providerName),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(AndroidWidgetPreviewCard), findsNWidgets(10));
+    expect(find.text('Ask JARVIS'), findsOneWidget);
+  });
+
+  testWidgets('FocusZenOverlay, StandBy Clock, SoundscapeStrip & +5m work cleanly without overflow',
+      (tester) async {
+    final focusCtrl = FocusSessionController();
+    focusCtrl.startPomodoro(
+      focusMinutes: 25,
+      breakMinutes: 5,
+      rounds: 2,
+      category: 'Coding',
+      taskTitle: 'Deep Zen Architecture',
+      enableAudioLoop: false,
+    );
+    focusCtrl.extendSessionMinutes(5);
+    expect(focusCtrl.snapshot.totalPlannedSeconds, 30 * 60);
+
+    // Portrait 360px
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(const MaterialApp(home: FocusZenOverlay()));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Deep Zen Architecture'), findsOneWidget);
+    expect(find.byType(FocusSoundscapeStrip), findsOneWidget);
+    expect(find.text('Brown Noise'), findsOneWidget);
+
+    // Toggle Brown Noise pill safely
+    await tester.tap(find.text('Brown Noise'));
+    await tester.pump();
+    expect(find.text('AMBIENT SOUNDSCAPE ACTIVE'), findsOneWidget);
+    await tester.tap(find.text('Off'));
+    await tester.pump();
+
+    // Landscape Desk StandBy Clock (760x380)
+    tester.view.physicalSize = const Size(760, 380);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('DESK STANDBY'), findsOneWidget);
+
+    focusCtrl.abandonSession();
+  });
+
+  testWidgets('Flow Quality Analytics, Android Background Health & Live Browser Tab Title work cleanly',
+      (tester) async {
+    // 1. Live browser tab title formatter
+    expect(
+      FocusSessionController.formatBrowserTabTitle(const FocusTimerSnapshot()),
+      'Orbito — Personal Life OS',
+    );
+    expect(
+      FocusSessionController.formatBrowserTabTitle(
+        const FocusTimerSnapshot(
+          hasActiveSession: true,
+          mode: FocusMode.pomodoro,
+          subMode: FocusSubMode.pomodoroCycle,
+          isRunning: true,
+          isBreakPhase: false,
+          focusCategory: 'Coding',
+          taskTitle: 'API Specs',
+          displaySeconds: 125,
+          totalPlannedSeconds: 1500,
+        ),
+      ),
+      '🍅 02:05 • API Specs — Orbito',
+    );
+    expect(
+      FocusSessionController.formatBrowserTabTitle(
+        const FocusTimerSnapshot(
+          hasActiveSession: true,
+          mode: FocusMode.pomodoro,
+          subMode: FocusSubMode.pomodoroCycle,
+          isRunning: true,
+          isBreakPhase: true,
+          focusCategory: 'Coding',
+          taskTitle: 'API Specs',
+          displaySeconds: 240,
+          totalPlannedSeconds: 300,
+        ),
+      ),
+      '☕ 04:00 • Rest Break — Orbito',
+    );
+    expect(
+      FocusSessionController.formatBrowserTabTitle(
+        const FocusTimerSnapshot(
+          hasActiveSession: true,
+          mode: FocusMode.customOwn,
+          subMode: FocusSubMode.openFlowStopwatch,
+          isRunning: false,
+          isBreakPhase: false,
+          focusCategory: 'Deep Craft',
+          taskTitle: 'Architecture',
+          displaySeconds: 3665,
+          totalPlannedSeconds: 0,
+        ),
+      ),
+      '⏸ 1:01:05 • Architecture — Orbito',
+    );
+
+    // 2. FocusTaskPeriodSummaryCard Flow Quality Breakdown at 360px
+    final now = DateTime.now();
+    final todayIso = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final ratedSessions = [
+      FocusSession(
+        id: 'fq1',
+        mode: FocusMode.pomodoro,
+        subMode: FocusSubMode.pomodoroCycle,
+        focusCategory: 'Deep Work',
+        taskTitle: 'Design',
+        plannedDurationSeconds: 1500,
+        actualDurationSeconds: 1500,
+        achievedTagId: 'pomodoro_striker',
+        achievedTagName: 'Pomodoro Striker',
+        xpEarned: 80,
+        sessionDate: todayIso,
+        startedAt: now,
+        completedAt: now,
+        focusQuality: 'locked_in',
+      ),
+      FocusSession(
+        id: 'fq2',
+        mode: FocusMode.customOwn,
+        subMode: FocusSubMode.customCountdown,
+        focusCategory: 'Deep Work',
+        taskTitle: 'Tests',
+        plannedDurationSeconds: 1800,
+        actualDurationSeconds: 1800,
+        achievedTagId: 'craft_sprint',
+        achievedTagName: 'Craft Sprint',
+        xpEarned: 60,
+        sessionDate: todayIso,
+        startedAt: now,
+        completedAt: now,
+        focusQuality: 'steady',
+      ),
+    ];
+
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: FocusTaskPeriodSummaryCard(
+              sessions: ratedSessions,
+              tasks: const [],
+              initialDate: now,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('FLOW QUALITY BREAKDOWN'), findsOneWidget);
+    expect(find.text('50% Locked In'), findsOneWidget);
+    expect(find.text('🔥 Locked In (1)'), findsOneWidget);
+    expect(find.text('⚖️ Steady (1)'), findsOneWidget);
+
+    // 3. OsReminderService AndroidBackgroundHealth channel + SettingsScreen health section
+    const channel = MethodChannel('com.example.orbito/focus_alarm');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'getBackgroundHealthStatus') {
+        return {
+          'exactAlarmAllowed': true,
+          'batteryUnrestricted': false,
+          'notificationsAllowed': true,
+        };
+      }
+      return true;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+
+    final health = await OsReminderService.getBackgroundHealthStatus();
+    expect(health.exactAlarmAllowed, isTrue);
+    expect(health.batteryUnrestricted, isFalse);
+    expect(health.allHealthy, isFalse);
+
+    await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.scrollUntilVisible(
+      find.text('Background Alarm Health'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump();
+    expect(find.text('Background Alarm Health'), findsOneWidget);
+    expect(find.text('Exact Focus Alarms'), findsOneWidget);
+    expect(find.text('Exempt'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

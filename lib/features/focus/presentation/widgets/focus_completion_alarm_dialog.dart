@@ -27,6 +27,7 @@ class _FocusAlarmHostOverlayState extends State<FocusAlarmHostOverlay>
   final FocusAlarmService _alarm = FocusAlarmService();
   final FocusSessionController _controller = FocusSessionController();
   late AnimationController _pulseController;
+  String _selectedQuality = 'locked_in';
 
   @override
   void initState() {
@@ -330,7 +331,55 @@ class _FocusAlarmHostOverlayState extends State<FocusAlarmHostOverlay>
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
-                                const SizedBox(height: 20),
+                                if (session != null && session.isCompleted) ...[
+                                  const SizedBox(height: 14),
+                                  Text(
+                                    'HOW WAS YOUR FOCUS FLOW?',
+                                    style: TextStyle(
+                                      color: Colors.white.withValues(alpha: 0.6),
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.bold,
+                                      letterSpacing: 1.0,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    alignment: WrapAlignment.center,
+                                    children: [
+                                      for (final q in const [
+                                        (id: 'locked_in', label: '🔥 Locked In'),
+                                        (id: 'steady', label: '⚖️ Steady'),
+                                        (id: 'distracted', label: '⚡ Distracted'),
+                                      ])
+                                        ChoiceChip(
+                                          label: Text(
+                                            q.label,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
+                                              color: _selectedQuality == q.id
+                                                  ? const Color(0xFF0C100D)
+                                                  : Colors.white70,
+                                            ),
+                                          ),
+                                          selected: _selectedQuality == q.id,
+                                          selectedColor: tagColor,
+                                          backgroundColor: const Color(0xFF1D2420),
+                                          side: BorderSide(
+                                            color: _selectedQuality == q.id
+                                                ? tagColor
+                                                : Colors.white12,
+                                          ),
+                                          onSelected: (_) {
+                                            setState(() => _selectedQuality = q.id);
+                                          },
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                                const SizedBox(height: 18),
                                 // Primary Explicit Dismiss Action
                                 SizedBox(
                                   width: double.infinity,
@@ -340,6 +389,12 @@ class _FocusAlarmHostOverlayState extends State<FocusAlarmHostOverlay>
                                       if (hasBreak &&
                                           AppPreferencesController().autoStartBreakOnDismiss) {
                                         _controller.startRestBreak();
+                                      }
+                                      if (session != null && session.isCompleted) {
+                                        await _controller.recordFocusQuality(
+                                          session,
+                                          _selectedQuality,
+                                        );
                                       }
                                     },
                                     style: ElevatedButton.styleFrom(
@@ -370,6 +425,12 @@ class _FocusAlarmHostOverlayState extends State<FocusAlarmHostOverlay>
                                     width: double.infinity,
                                     child: OutlinedButton.icon(
                                       onPressed: () async {
+                                        if (session != null && session.isCompleted) {
+                                          await _controller.recordFocusQuality(
+                                            session,
+                                            _selectedQuality,
+                                          );
+                                        }
                                         await _alarm.dismissAlarm();
                                         _controller.startRestBreak();
                                       },

@@ -3,9 +3,7 @@ package com.example.orbito
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.SharedPreferences
-import android.net.Uri
 import android.widget.RemoteViews
-import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetProvider
 
 class OrbitoJarvisDockWidgetProvider : HomeWidgetProvider() {
@@ -23,33 +21,24 @@ class OrbitoJarvisDockWidgetProvider : HomeWidgetProvider() {
                 setTextViewText(R.id.widget_jarvis_status, status)
                 setTextViewText(R.id.widget_jarvis_headline, headline)
 
-                val voiceIntent = HomeWidgetLaunchIntent.getActivity(
-                    context,
-                    MainActivity::class.java,
-                    Uri.parse("orbito://jarvis")
-                )
-                setOnClickPendingIntent(R.id.dock_action_voice, voiceIntent)
+                val openJarvisIntent = OrbitoWidgetIntents.activity(context, "orbito://jarvis")
+                setOnClickPendingIntent(R.id.widget_jarvis_container, openJarvisIntent)
+                setOnClickPendingIntent(R.id.dock_action_open, openJarvisIntent)
 
-                val focusIntent = HomeWidgetLaunchIntent.getActivity(
-                    context,
-                    MainActivity::class.java,
-                    Uri.parse("orbito://focus?mode=pomodoro")
+                setOnClickPendingIntent(
+                    R.id.dock_action_voice,
+                    OrbitoWidgetIntents.activity(context, "orbito://jarvis?listen=true")
                 )
-                setOnClickPendingIntent(R.id.dock_action_focus, focusIntent)
 
-                val sweepIntent = HomeWidgetLaunchIntent.getActivity(
-                    context,
-                    MainActivity::class.java,
-                    Uri.parse("orbito://planner")
+                setOnClickPendingIntent(
+                    R.id.dock_action_focus,
+                    OrbitoWidgetIntents.activity(context, "orbito://focus?mode=pomodoro")
                 )
-                setOnClickPendingIntent(R.id.dock_action_sweep, sweepIntent)
 
-                val openIntent = HomeWidgetLaunchIntent.getActivity(
-                    context,
-                    MainActivity::class.java,
-                    Uri.parse("orbito://action/open")
+                setOnClickPendingIntent(
+                    R.id.dock_action_sweep,
+                    OrbitoWidgetIntents.activity(context, "orbito://planner")
                 )
-                setOnClickPendingIntent(R.id.dock_action_open, openIntent)
             }
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }

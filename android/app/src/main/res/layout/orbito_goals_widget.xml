@@ -4,8 +4,8 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#FAF8F5"
-    android:padding="16dp">
+    android:background="@drawable/widget_card_light"
+    android:padding="13dp">
 
     <!-- Header -->
     <LinearLayout
@@ -21,31 +21,35 @@
             android:layout_weight="1"
             android:text="ORBITO • STRATEGIC GOALS"
             android:textColor="#3D5A45"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+            android:textSize="10.5sp"
+            android:textStyle="bold"
+            android:maxLines="1"
+            android:ellipsize="end" />
 
         <TextView
             android:id="@+id/widget_goals_active_count"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Active Trajectory"
+            android:text="2 Active Trajectory"
             android:textColor="#646B66"
-            android:textSize="11sp" />
+            android:textSize="10.5sp"
+            android:maxLines="1" />
     </LinearLayout>
 
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:background="#E8E3DA"
-        android:layout_marginTop="8dp"
-        android:layout_marginBottom="10dp" />
+        android:layout_marginTop="6dp"
+        android:layout_marginBottom="6dp" />
 
-    <!-- Goal 1 (e.g. Weekly Goal) -->
+    <!-- Goal 1 -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="0dp"
+        android:layout_weight="1"
         android:orientation="vertical"
-        android:layout_marginBottom="8dp">
+        android:gravity="center_vertical">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -57,15 +61,18 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Ship Mobile Beta"
+                android:text="Ship Mobile Release"
                 android:textColor="#1C1F1D"
-                android:textSize="13sp"
-                android:textStyle="bold" />
+                android:textSize="12.5sp"
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:ellipsize="end" />
 
             <TextView
                 android:id="@+id/widget_goal_1_progress"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
                 android:text="65%"
                 android:textColor="#3D5A45"
                 android:textSize="12sp"
@@ -76,17 +83,20 @@
             android:id="@+id/widget_goal_1_milestone"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Next: Submit TestFlight build"
+            android:text="Next: Verify production build"
             android:textColor="#646B66"
-            android:textSize="11sp"
-            android:paddingTop="2dp" />
+            android:textSize="10.5sp"
+            android:maxLines="1"
+            android:ellipsize="end" />
     </LinearLayout>
 
-    <!-- Goal 2 (e.g. Monthly Goal) -->
+    <!-- Goal 2 -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical">
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:gravity="center_vertical">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -98,15 +108,18 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Reach 1,000 Active Users"
+                android:text="Deep Focus Consistency"
                 android:textColor="#1C1F1D"
-                android:textSize="13sp"
-                android:textStyle="bold" />
+                android:textSize="12.5sp"
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:ellipsize="end" />
 
             <TextView
                 android:id="@+id/widget_goal_2_progress"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
                 android:text="40%"
                 android:textColor="#C47B2B"
                 android:textSize="12sp"
@@ -117,10 +130,10 @@
             android:id="@+id/widget_goal_2_milestone"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Next: Launch marketing sprint"
+            android:text="Next: Complete 10h this week"
             android:textColor="#646B66"
-            android:textSize="11sp"
-            android:paddingTop="2dp" />
+            android:textSize="10.5sp"
+            android:maxLines="1"
+            android:ellipsize="end" />
     </LinearLayout>
-
 </LinearLayout>

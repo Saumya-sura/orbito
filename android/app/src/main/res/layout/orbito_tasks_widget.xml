@@ -4,8 +4,8 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#FAF8F5"
-    android:padding="16dp">
+    android:background="@drawable/widget_card_light"
+    android:padding="13dp">
 
     <!-- Header -->
     <LinearLayout
@@ -20,29 +20,33 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="ORBITO • TODAY'S PRIORITIES"
+            android:text="ORBITO • PRIORITIES"
             android:textColor="#3D5A45"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+            android:textSize="10.5sp"
+            android:textStyle="bold"
+            android:maxLines="1"
+            android:ellipsize="end" />
 
         <TextView
             android:id="@+id/widget_tasks_count"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="0/0 Done"
+            android:text="1/3 Done"
             android:textColor="#646B66"
-            android:textSize="11sp" />
+            android:textSize="10.5sp"
+            android:maxLines="1" />
 
         <TextView
             android:id="@+id/widget_tasks_refresh"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:paddingHorizontal="6dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/widget_btn_soft_light"
+            android:paddingHorizontal="7dp"
             android:paddingVertical="2dp"
             android:text="↻"
             android:textColor="#3D5A45"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -51,46 +55,29 @@
         android:id="@+id/widget_tasks_progress_bar"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
-        android:layout_height="6dp"
-        android:layout_marginTop="8dp"
-        android:layout_marginBottom="10dp"
+        android:layout_height="5dp"
+        android:layout_marginTop="6dp"
+        android:layout_marginBottom="4dp"
         android:max="100"
-        android:progress="0" />
+        android:progress="33" />
 
-    <!-- Priority Task 1 -->
-    <TextView
-        android:id="@+id/widget_task_1"
+    <!-- Scrollable Priorities List -->
+    <ListView
+        android:id="@+id/widget_tasks_list"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="No tasks planned today • Tap to add"
-        android:textColor="#1C1F1D"
-        android:textSize="13sp"
-        android:maxLines="1"
-        android:ellipsize="end"
-        android:paddingVertical="4dp" />
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:divider="@null"
+        android:dividerHeight="0dp" />
 
-    <!-- Priority Task 2 -->
     <TextView
-        android:id="@+id/widget_task_2"
+        android:id="@+id/widget_tasks_empty"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text=""
-        android:textColor="#1C1F1D"
-        android:textSize="13sp"
-        android:maxLines="1"
-        android:ellipsize="end"
-        android:paddingVertical="4dp" />
-
-    <!-- Priority Task 3 -->
-    <TextView
-        android:id="@+id/widget_task_3"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text=""
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:text="No tasks planned in this window • Tap to add"
         android:textColor="#646B66"
-        android:textSize="13sp"
-        android:maxLines="1"
-        android:ellipsize="end"
-        android:paddingVertical="4dp" />
-
+        android:textSize="12sp"
+        android:visibility="gone" />
 </LinearLayout>

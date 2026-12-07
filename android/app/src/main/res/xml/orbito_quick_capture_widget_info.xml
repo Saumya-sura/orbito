@@ -1,8 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:minWidth="250dp"
-    android:minHeight="60dp"
+    android:minHeight="110dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
+    android:minResizeWidth="180dp"
+    android:minResizeHeight="84dp"
     android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/orbito_quick_capture_widget"
+    android:previewLayout="@layout/orbito_quick_capture_widget"
+    android:previewImage="@drawable/preview_widget_quick_capture"
+    android:description="@string/widget_desc_quick_capture"
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen" />

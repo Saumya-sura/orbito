@@ -1,10 +1,13 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:intl/intl.dart';
 import 'package:orbito/core/di/service_locator.dart';
 import 'package:orbito/core/services/app_preferences_controller.dart';
+import 'package:orbito/core/services/os_reminder_service.dart';
 import 'package:orbito/core/storage/local_storage_service.dart';
 import 'package:orbito/features/assistant/domain/services/jarvis_protocol_engine.dart';
+import 'package:orbito/features/assistant/domain/services/natural_language_parser.dart';
 import 'package:orbito/features/assistant/domain/services/next_best_action_engine.dart';
 import 'package:orbito/features/assistant/domain/services/smart_url_metadata_service.dart';
 import 'package:orbito/features/focus/domain/models/focus_session.dart';
@@ -28,12 +31,14 @@ class AndroidWidgetCatalogItem {
   final String providerName;
   final String title;
   final String subtitle;
+  final String cellSizeLabel;
   final bool isInteractiveBackground;
 
   const AndroidWidgetCatalogItem({
     required this.providerName,
     required this.title,
     required this.subtitle,
+    this.cellSizeLabel = '4×2',
     this.isInteractiveBackground = false,
   });
 }
@@ -43,67 +48,96 @@ class HomeWidgetService {
   static const String tasksWidgetProvider = 'OrbitoTasksWidgetProvider';
   static const String goalsWidgetProvider = 'OrbitoGoalsWidgetProvider';
   static const String noteWidgetProvider = 'OrbitoNoteWidgetProvider';
-  static const String jarvisDockWidgetProvider = 'OrbitoJarvisDockWidgetProvider';
-  static const String consistencyWidgetProvider = 'OrbitoConsistencyWidgetProvider';
+  static const String jarvisDockWidgetProvider =
+      'OrbitoJarvisDockWidgetProvider';
+  static const String consistencyWidgetProvider =
+      'OrbitoConsistencyWidgetProvider';
   static const String readLaterWidgetProvider = 'OrbitoReadLaterWidgetProvider';
   static const String focusWidgetProvider = 'OrbitoFocusWidgetProvider';
-  static const String quickCaptureWidgetProvider = 'OrbitoQuickCaptureWidgetProvider';
+  static const String quickCaptureWidgetProvider =
+      'OrbitoQuickCaptureWidgetProvider';
   static const String readinessWidgetProvider = 'OrbitoReadinessWidgetProvider';
 
+  /// Emits repeated in-app launch actions (`jarvis`, `jarvis_listen`, `capture`, `voice_capture`).
+  static final ValueNotifier<({String action, int seq})?>
+  pendingWidgetActionNotifier = ValueNotifier<({String action, int seq})?>(
+    null,
+  );
+  static int _widgetActionSeq = 0;
+
+  static void triggerLaunchAction(String action) {
+    pendingWidgetActionNotifier.value = (
+      action: action,
+      seq: ++_widgetActionSeq,
+    );
+  }
+
   static const List<AndroidWidgetCatalogItem> androidWidgetCatalog = [
+    AndroidWidgetCatalogItem(
+      providerName: quickCaptureWidgetProvider,
+      title: 'Quick Capture & Ask J.A.R.V.I.S.',
+      subtitle:
+          '1-tap + Capture, Ask JARVIS (auto-listen), Voice Mic & Daily Rituals',
+      cellSizeLabel: '4×2',
+    ),
+    AndroidWidgetCatalogItem(
+      providerName: jarvisDockWidgetProvider,
+      title: 'J.A.R.V.I.S. Action Dock',
+      subtitle:
+          'HUD headline + 1-tap Voice Listen, Focus Sprint & Planner shortcuts',
+      cellSizeLabel: '4×1',
+    ),
     AndroidWidgetCatalogItem(
       providerName: habitWidgetProvider,
       title: "Today's Habits",
       subtitle: 'Check off habits & refresh directly in the background',
+      cellSizeLabel: '4×2',
       isInteractiveBackground: true,
     ),
     AndroidWidgetCatalogItem(
       providerName: tasksWidgetProvider,
       title: "Today's Priorities",
       subtitle: 'Toggle top tasks done & sync progress from home screen',
+      cellSizeLabel: '4×2',
       isInteractiveBackground: true,
     ),
     AndroidWidgetCatalogItem(
       providerName: focusWidgetProvider,
       title: 'Focus Centre & Timers',
       subtitle: 'Daily quota, rank & 1-tap Pomodoro / Solo Focus launch',
+      cellSizeLabel: '4×2',
       isInteractiveBackground: true,
     ),
     AndroidWidgetCatalogItem(
       providerName: readinessWidgetProvider,
       title: 'Live Readiness Telemetry',
-      subtitle: 'Readiness %, Next Best Action & daily completion breakdown',
+      subtitle: 'Readiness %, Next Best Action, breakdown & 1-tap Ask JARVIS',
+      cellSizeLabel: '4×2',
       isInteractiveBackground: true,
-    ),
-    AndroidWidgetCatalogItem(
-      providerName: quickCaptureWidgetProvider,
-      title: 'Quick Capture & Rituals',
-      subtitle: '1-tap + Capture, Morning Startup, Evening Shutdown & JARVIS',
-    ),
-    AndroidWidgetCatalogItem(
-      providerName: jarvisDockWidgetProvider,
-      title: 'J.A.R.V.I.S. Action Dock',
-      subtitle: 'Live HUD headline + Voice, Focus Sprint & Planner shortcuts',
     ),
     AndroidWidgetCatalogItem(
       providerName: goalsWidgetProvider,
       title: 'Strategic Goals',
-      subtitle: 'Weekly & monthly goal trajectory with next milestone',
+      subtitle: 'Weekly, sprint & monthly goal trajectory with next milestone',
+      cellSizeLabel: '4×2',
     ),
     AndroidWidgetCatalogItem(
       providerName: consistencyWidgetProvider,
       title: '7-Day Consistency Streak',
       subtitle: 'Active habit streak counter & 7-day completion dots',
+      cellSizeLabel: '4×2',
     ),
     AndroidWidgetCatalogItem(
       providerName: noteWidgetProvider,
       title: 'Second Brain Note',
       subtitle: 'Latest pinned Knowledge Base note excerpt & tags',
+      cellSizeLabel: '4×2',
     ),
     AndroidWidgetCatalogItem(
       providerName: readLaterWidgetProvider,
       title: 'Read-Later Resurfacer',
       subtitle: 'Surfaces stale saved links with estimated reading time',
+      cellSizeLabel: '4×2',
     ),
   ];
 
@@ -137,9 +171,11 @@ class HomeWidgetService {
         case '/read_later':
           return '/notes';
         case '/jarvis':
-          return '/?action=jarvis';
+          final listen = uri.queryParameters['listen'] == 'true';
+          return listen ? '/?action=jarvis_listen' : '/?action=jarvis';
         case '/capture':
-          return '/?action=capture';
+          final mic = uri.queryParameters['mic'] == 'true';
+          return mic ? '/?action=voice_capture' : '/?action=capture';
         case '/voice':
         case '/open':
         default:
@@ -148,11 +184,13 @@ class HomeWidgetService {
     }
 
     if (host == 'capture' || path == '/capture') {
-      return '/?action=capture';
+      final mic = uri.queryParameters['mic'] == 'true';
+      return mic ? '/?action=voice_capture' : '/?action=capture';
     }
 
     if (host == 'jarvis' || path == '/jarvis') {
-      return '/?action=jarvis';
+      final listen = uri.queryParameters['listen'] == 'true';
+      return listen ? '/?action=jarvis_listen' : '/?action=jarvis';
     }
 
     if (host == 'goals' || path == '/goals') {
@@ -186,7 +224,10 @@ class HomeWidgetService {
       case '/settings':
         return path;
       default:
-        if (host == 'habits' || host == 'notes' || host == 'insights' || host == 'settings') {
+        if (host == 'habits' ||
+            host == 'notes' ||
+            host == 'insights' ||
+            host == 'settings') {
           return '/$host';
         }
         return '/';
@@ -202,94 +243,259 @@ class HomeWidgetService {
     try {
       final storage = storageOverride ?? await _ensureStorageReady();
       final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
-      final rawOwner = storage.getPreference('active_owner_id', defaultValue: 'local_guest')?.toString();
-      final ownerKey = (rawOwner == null || rawOwner == 'local_guest' || rawOwner.isEmpty) ? 'guest' : rawOwner;
+      final rawOwner = storage
+          .getPreference('active_owner_id', defaultValue: 'local_guest')
+          ?.toString();
+      final ownerKey =
+          (rawOwner == null || rawOwner == 'local_guest' || rawOwner.isEmpty)
+          ? 'guest'
+          : rawOwner;
 
       final host = uri.host.toLowerCase();
       final path = uri.path.toLowerCase();
       if (host != 'bg') return;
 
       if (path == '/toggle_habit') {
+        final directId = uri.queryParameters['id'];
         final index = int.tryParse(uri.queryParameters['index'] ?? '');
-        if (index != null && index >= 0) {
-          final storedId = await HomeWidget.getWidgetData<String>('habit_item_id_$index');
+        String? targetId = (directId != null && directId.isNotEmpty)
+            ? directId
+            : null;
+        if (targetId == null && index != null && index >= 0) {
+          final storedId = await HomeWidget.getWidgetData<String>(
+            'habit_item_id_$index',
+          );
           final activeHabits = storage
               .getAllHabits()
               .map((h) => Habit.fromMap(h))
               .where((h) => h.isActive)
               .toList();
-          String? targetId = storedId;
-          if ((targetId == null || targetId.isEmpty) && index < activeHabits.length) {
+          targetId = storedId;
+          if ((targetId == null || targetId.isEmpty) &&
+              index < activeHabits.length) {
             targetId = activeHabits[index].id;
           }
-          if (targetId != null && targetId.isNotEmpty) {
-            final existing = storage.getCompletion(targetId, today);
-            if (existing != null) {
-              await storage.removeCompletion(targetId, today);
-              await storage.addToSyncQueue('comp_del_${targetId}_$today', {
-                'table': 'habit_completions',
-                'action': 'delete_composite',
-                'owner_id': ownerKey,
-                'habit_id': targetId,
-                'completion_date': today,
-              });
-            } else {
-              final comp = HabitCompletion(
-                id: const Uuid().v4(),
-                habitId: targetId,
-                completionDate: today,
-                status: 'completed',
-                completedAt: DateTime.now(),
-              );
-              final map = comp.toMap();
-              await storage.saveCompletion(targetId, today, map);
-              await storage.addToSyncQueue('comp_ups_${targetId}_$today', {
-                'table': 'habit_completions',
-                'action': 'upsert',
-                'owner_id': ownerKey,
-                'data': map,
-              });
-            }
-          }
         }
-      } else if (path == '/toggle_task') {
-        final index = int.tryParse(uri.queryParameters['index'] ?? '');
-        if (index != null && index >= 0) {
-          final storedId = await HomeWidget.getWidgetData<String>('task_item_id_$index');
-          final todayTasks = storage.getTasksForDate(today).map((t) => TaskItem.fromMap(t)).toList();
-          TaskItem? targetTask;
-          if (storedId != null && storedId.isNotEmpty) {
-            final matches = todayTasks.where((t) => t.id == storedId).toList();
-            if (matches.isNotEmpty) targetTask = matches.first;
-          }
-          if (targetTask == null) {
-            final priorities = todayTasks.where((t) => t.isTopPriority).take(3).toList();
-            final list = priorities.isNotEmpty ? priorities : todayTasks.take(3).toList();
-            if (index < list.length) targetTask = list[index];
-          }
-          if (targetTask != null) {
-            final now = DateTime.now();
-            final togglingDone = !targetTask.isCompleted;
-            final updated = targetTask.copyWith(
-              status: togglingDone ? TaskStatus.completed : TaskStatus.notStarted,
-              completedAt: togglingDone ? now : null,
-              clearCompletedAt: !togglingDone,
+        if (targetId != null && targetId.isNotEmpty) {
+          final existing = storage.getCompletion(targetId, today);
+          if (existing != null) {
+            await storage.removeCompletion(targetId, today);
+            await storage.addToSyncQueue('comp_del_${targetId}_$today', {
+              'table': 'habit_completions',
+              'action': 'delete_composite',
+              'owner_id': ownerKey,
+              'habit_id': targetId,
+              'completion_date': today,
+            });
+          } else {
+            final comp = HabitCompletion(
+              id: const Uuid().v4(),
+              habitId: targetId,
+              completionDate: today,
+              status: 'completed',
+              completedAt: DateTime.now(),
             );
-            final map = Map<String, dynamic>.from(updated.toMap());
-            map['updated_at'] = now.toIso8601String();
-            await storage.saveTask(updated.id, map);
-            await storage.addToSyncQueue('task_${updated.id}', {
-              'table': 'tasks',
+            final map = comp.toMap();
+            await storage.saveCompletion(targetId, today, map);
+            await storage.addToSyncQueue('comp_ups_${targetId}_$today', {
+              'table': 'habit_completions',
               'action': 'upsert',
               'owner_id': ownerKey,
               'data': map,
             });
           }
         }
+      } else if (path == '/toggle_task') {
+        final directId = uri.queryParameters['id'];
+        final index = int.tryParse(uri.queryParameters['index'] ?? '');
+        final todayTasks = storage
+            .getTasksForDate(today)
+            .map((t) => TaskItem.fromMap(t))
+            .toList();
+        TaskItem? targetTask;
+        if (directId != null && directId.isNotEmpty) {
+          final matches = todayTasks.where((t) => t.id == directId).toList();
+          if (matches.isNotEmpty) targetTask = matches.first;
+        }
+        if (targetTask == null && index != null && index >= 0) {
+          final storedId = await HomeWidget.getWidgetData<String>(
+            'task_item_id_$index',
+          );
+          if (storedId != null && storedId.isNotEmpty) {
+            final matches = todayTasks.where((t) => t.id == storedId).toList();
+            if (matches.isNotEmpty) targetTask = matches.first;
+          }
+          if (targetTask == null) {
+            final priorities = todayTasks
+                .where((t) => t.isTopPriority)
+                .take(3)
+                .toList();
+            final list = priorities.isNotEmpty
+                ? priorities
+                : todayTasks.take(3).toList();
+            if (index < list.length) targetTask = list[index];
+          }
+        }
+        if (targetTask != null) {
+          final now = DateTime.now();
+          final togglingDone = !targetTask.isCompleted;
+          final updated = targetTask.copyWith(
+            status: togglingDone ? TaskStatus.completed : TaskStatus.notStarted,
+            completedAt: togglingDone ? now : null,
+            clearCompletedAt: !togglingDone,
+          );
+          final map = Map<String, dynamic>.from(updated.toMap());
+          map['updated_at'] = now.toIso8601String();
+          await storage.saveTask(updated.id, map);
+          await storage.addToSyncQueue('task_${updated.id}', {
+            'table': 'tasks',
+            'action': 'upsert',
+            'owner_id': ownerKey,
+            'data': map,
+          });
+        }
+      } else if (path == '/process_captures') {
+        final rawQueue = await HomeWidget.getWidgetData<String>(
+          'pending_quick_captures',
+        );
+        if (rawQueue != null && rawQueue.trim().isNotEmpty) {
+          final decoded = jsonDecode(rawQueue);
+          if (decoded is List) {
+            for (final entry in decoded) {
+              if (entry is! Map) continue;
+              final rawText = entry['text']?.toString().trim() ?? '';
+              if (rawText.isEmpty) continue;
+              final parsed = NaturalLanguageParser.parse(rawText);
+              final explicitDayPart = entry['dayPart']?.toString().trim();
+              final resolvedDueTime =
+                  (explicitDayPart != null && explicitDayPart.isNotEmpty)
+                      ? explicitDayPart
+                      : parsed.dueTime;
+              final isUrgent = entry['urgent'] == true;
+              final priority = isUrgent ? Priority.urgent : parsed.priority;
+              final plannedDate = DateFormat('yyyy-MM-dd').format(parsed.plannedDate);
+              final task = TaskItem(
+                id: const Uuid().v4(),
+                title: parsed.title.isNotEmpty ? parsed.title : rawText,
+                plannedDate: plannedDate,
+                dueTime: resolvedDueTime,
+                priority: priority,
+                urlLink: parsed.urlLink,
+                createdAt: DateTime.now(),
+              );
+              final map = Map<String, dynamic>.from(task.toMap());
+              map['updated_at'] = DateTime.now().toIso8601String();
+              await storage.saveTask(task.id, map);
+              await storage.addToSyncQueue('task_${task.id}', {
+                'table': 'tasks',
+                'action': 'upsert',
+                'owner_id': ownerKey,
+                'data': map,
+              });
+            }
+          }
+          await HomeWidget.saveWidgetData<String>(
+            'pending_quick_captures',
+            '[]',
+          );
+        }
+      } else if (path == '/focus_pause' ||
+          path == '/focus_resume' ||
+          path == '/focus_add5') {
+        await _handleBackgroundFocusControl(path: path, storage: storage);
       }
 
+      await HomeWidget.saveWidgetData<bool>('bg_sync_dirty', true);
       await syncAllWidgets(storageOverride: storage);
     } catch (_) {}
+  }
+
+  static Future<void> _handleBackgroundFocusControl({
+    required String path,
+    required LocalStorageService storage,
+  }) async {
+    final raw = storage.getPreference('focus_active_timer');
+    if (raw is! Map) return;
+    final data = Map<String, dynamic>.from(raw);
+    if (data['hasActiveSession'] != true) return;
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final subMode = data['subMode']?.toString() ?? 'pomodoroCycle';
+    final isBreak = data['isBreakPhase'] == true;
+    final isCountdown = subMode != 'openFlowStopwatch' || isBreak;
+    final taskTitle = data['taskTitle']?.toString() ?? 'Focus Session';
+    var isRunning = data['isRunning'] == true;
+    var displaySecs = (data['displaySeconds'] as num?)?.toInt() ?? 0;
+    var targetMs = (data['phaseTargetEndAtMs'] as num?)?.toInt();
+    var startMs = (data['phaseStartedAtMs'] as num?)?.toInt();
+    var pausedMs = (data['pausedAtMs'] as num?)?.toInt();
+    var plannedSecs = (data['totalPlannedSeconds'] as num?)?.toInt() ?? 1500;
+
+    if (path == '/focus_pause' && isRunning) {
+      if (isCountdown && targetMs != null) {
+        displaySecs = ((targetMs - nowMs) / 1000).round().clamp(0, 86400);
+      } else if (!isCountdown && startMs != null) {
+        displaySecs = ((nowMs - startMs) / 1000).round().clamp(0, 86400);
+      }
+      isRunning = false;
+      pausedMs = nowMs;
+      await OsReminderService.cancelFocusEndReminder();
+    } else if (path == '/focus_resume' && !isRunning) {
+      if (pausedMs != null) {
+        final delta = nowMs - pausedMs;
+        if (targetMs != null) targetMs += delta;
+        if (startMs != null) startMs += delta;
+      }
+      isRunning = true;
+      pausedMs = null;
+      if (isCountdown && targetMs != null) {
+        await OsReminderService.scheduleFocusEndReminder(
+          targetEnd: DateTime.fromMillisecondsSinceEpoch(targetMs),
+          taskTitle: isBreak ? 'Rest Break' : taskTitle,
+          isBreak: isBreak,
+        );
+      }
+    } else if (path == '/focus_add5') {
+      if (isCountdown) {
+        plannedSecs += 300;
+        displaySecs += 300;
+        if (targetMs != null) {
+          targetMs += 300 * 1000;
+        }
+        if (isRunning && targetMs != null) {
+          await OsReminderService.scheduleFocusEndReminder(
+            targetEnd: DateTime.fromMillisecondsSinceEpoch(targetMs),
+            taskTitle: isBreak ? 'Rest Break' : taskTitle,
+            isBreak: isBreak,
+          );
+        }
+      }
+    }
+
+    data['isRunning'] = isRunning;
+    data['displaySeconds'] = displaySecs;
+    data['totalPlannedSeconds'] = plannedSecs;
+    data['phaseTargetEndAtMs'] = targetMs;
+    data['phaseStartedAtMs'] = startMs;
+    data['pausedAtMs'] = pausedMs;
+    await storage.setPreference('focus_active_timer', data);
+
+    await updateFocusTimerState(
+      hasActiveSession: true,
+      isRunning: isRunning,
+      isCountdown: isCountdown,
+      remainingSeconds: displaySecs,
+      phaseTargetEpochMs: targetMs,
+      phaseStartEpochMs: startMs,
+      taskTitle: isBreak ? 'Rest Break' : taskTitle,
+    );
+    await OsReminderService.updateRunningFocusNotification(
+      title: isBreak ? 'Rest Break • $taskTitle' : taskTitle,
+      isRunning: isRunning,
+      isCountdown: isCountdown,
+      targetEpochMs: targetMs ?? 0,
+      remainingSecs: displaySecs,
+    );
   }
 
   static Future<LocalStorageService> _ensureStorageReady() async {
@@ -301,6 +507,44 @@ class HomeWidgetService {
     return storage;
   }
 
+  /// Pushes active Focus timer/stopwatch state so Android Focus Widget ticks live via Chronometer.
+  static Future<void> updateFocusTimerState({
+    required bool hasActiveSession,
+    required bool isRunning,
+    required bool isCountdown,
+    required int remainingSeconds,
+    int? phaseTargetEpochMs,
+    int? phaseStartEpochMs,
+    String taskTitle = '',
+  }) async {
+    if (kIsWeb) return;
+    try {
+      await HomeWidget.saveWidgetData<bool>(
+        'focus_timer_active',
+        hasActiveSession,
+      );
+      await HomeWidget.saveWidgetData<bool>('focus_timer_running', isRunning);
+      await HomeWidget.saveWidgetData<bool>(
+        'focus_timer_is_countdown',
+        isCountdown,
+      );
+      await HomeWidget.saveWidgetData<int>(
+        'focus_timer_remaining_secs',
+        remainingSeconds,
+      );
+      await HomeWidget.saveWidgetData<String>(
+        'focus_timer_target_epoch_ms',
+        (phaseTargetEpochMs ?? 0).toString(),
+      );
+      await HomeWidget.saveWidgetData<String>(
+        'focus_timer_start_epoch_ms',
+        (phaseStartEpochMs ?? 0).toString(),
+      );
+      await HomeWidget.saveWidgetData<String>('focus_timer_title', taskTitle);
+      await HomeWidget.updateWidget(androidName: focusWidgetProvider);
+    } catch (_) {}
+  }
+
   /// Synchronizes the Android Focus Centre Home Screen Widget
   static Future<void> updateFocusWidget({
     required FocusStatsSummary summary,
@@ -309,7 +553,10 @@ class HomeWidgetService {
     if (kIsWeb) return;
     try {
       final quota = dailyQuotaMinutes.clamp(15, 720);
-      final pct = ((summary.today.totalMinutes / quota) * 100).round().clamp(0, 999);
+      final pct = ((summary.today.totalMinutes / quota) * 100).round().clamp(
+        0,
+        999,
+      );
       await HomeWidget.saveWidgetData<String>(
         'focus_today_text',
         'Today ${summary.today.formattedDuration}',
@@ -342,7 +589,10 @@ class HomeWidgetService {
   }) async {
     try {
       final active = habits.where((h) => h.isActive).toList();
-      final completedHabitIds = completions.where((c) => c.isCompleted).map((c) => c.habitId).toSet();
+      final completedHabitIds = completions
+          .where((c) => c.isCompleted)
+          .map((c) => c.habitId)
+          .toSet();
       final currentWindow = DayPart.current(referenceTime);
       final ordered = List<Habit>.from(active)
         ..sort((a, b) {
@@ -355,19 +605,45 @@ class HomeWidgetService {
           return a.dayPart.index.compareTo(b.dayPart.index);
         });
       final total = active.length;
-      final doneCount = active.where((h) => completedHabitIds.contains(h.id)).length;
+      final doneCount = active
+          .where((h) => completedHabitIds.contains(h.id))
+          .length;
       final percent = total > 0 ? ((doneCount / total) * 100).toInt() : 0;
 
-      await HomeWidget.saveWidgetData<String>('habit_progress_text', '$doneCount of $total Done • ${currentWindow.displayName}');
+      await HomeWidget.saveWidgetData<String>(
+        'habit_progress_text',
+        '$doneCount of $total Done • ${currentWindow.displayName}',
+      );
       await HomeWidget.saveWidgetData<int>('habit_progress_percent', percent);
+      await HomeWidget.saveWidgetData<String>(
+        'habit_items_json',
+        jsonEncode(
+          ordered
+              .map(
+                (h) => {
+                  'id': h.id,
+                  'title': h.title,
+                  'done': completedHabitIds.contains(h.id),
+                  'dayPart': h.dayPart.name,
+                  'dayPartLabel': h.dayPart.displayName,
+                },
+              )
+              .toList(),
+        ),
+      );
 
       for (int i = 0; i < 3; i++) {
         if (i < ordered.length) {
           final h = ordered[i];
           final isDone = completedHabitIds.contains(h.id);
           final check = isDone ? '✓' : '○';
-          final tag = h.dayPart != DayPart.anytime ? ' [${h.dayPart.displayName}]' : '';
-          await HomeWidget.saveWidgetData<String>('habit_item_${i + 1}', '$check  ${h.title}$tag');
+          final tag = h.dayPart != DayPart.anytime
+              ? ' [${h.dayPart.displayName}]'
+              : '';
+          await HomeWidget.saveWidgetData<String>(
+            'habit_item_${i + 1}',
+            '$check  ${h.title}$tag',
+          );
           await HomeWidget.saveWidgetData<String>('habit_item_id_$i', h.id);
         } else {
           await HomeWidget.saveWidgetData<String>(
@@ -404,22 +680,53 @@ class HomeWidgetService {
         });
       final list = ordered.take(3).toList();
       final completedCount = tasks.where((t) => t.isCompleted).length;
-      final percent = tasks.isNotEmpty ? ((completedCount / tasks.length) * 100).toInt() : 0;
+      final percent = tasks.isNotEmpty
+          ? ((completedCount / tasks.length) * 100).toInt()
+          : 0;
 
-      await HomeWidget.saveWidgetData<String>('tasks_count_text', '$completedCount/${tasks.length} Done • ${currentWindow.displayName}');
+      await HomeWidget.saveWidgetData<String>(
+        'tasks_count_text',
+        '$completedCount/${tasks.length} Done • ${currentWindow.displayName}',
+      );
       await HomeWidget.saveWidgetData<int>('tasks_progress_percent', percent);
+      await HomeWidget.saveWidgetData<String>(
+        'task_items_json',
+        jsonEncode(
+          ordered
+              .asMap()
+              .entries
+              .map(
+                (entry) => {
+                  'id': entry.value.id,
+                  'title': entry.value.title,
+                  'index': entry.key + 1,
+                  'done': entry.value.isCompleted,
+                  'dayPart': entry.value.dayPart.name,
+                  'dayPartLabel': entry.value.dayPart.displayName,
+                },
+              )
+              .toList(),
+        ),
+      );
 
       for (int i = 0; i < 3; i++) {
         if (i < list.length) {
           final t = list[i];
           final check = t.isCompleted ? '✓' : '○';
-          final tag = t.dayPart != DayPart.anytime ? ' [${t.dayPart.displayName}]' : '';
-          await HomeWidget.saveWidgetData<String>('task_item_${i + 1}', '$check  ${i + 1}. ${t.title}$tag');
+          final tag = t.dayPart != DayPart.anytime
+              ? ' [${t.dayPart.displayName}]'
+              : '';
+          await HomeWidget.saveWidgetData<String>(
+            'task_item_${i + 1}',
+            '$check  ${i + 1}. ${t.title}$tag',
+          );
           await HomeWidget.saveWidgetData<String>('task_item_id_$i', t.id);
         } else {
           await HomeWidget.saveWidgetData<String>(
             'task_item_${i + 1}',
-            i == 0 && tasks.isEmpty ? 'No tasks planned today • Tap to add' : '',
+            i == 0 && tasks.isEmpty
+                ? 'No tasks planned today • Tap to add'
+                : '',
           );
           await HomeWidget.saveWidgetData<String>('task_item_id_$i', '');
         }
@@ -430,44 +737,92 @@ class HomeWidgetService {
   }
 
   /// 3. Synchronize Strategic Weekly, Custom-Days & Monthly Goals Widget
-  static Future<void> updateGoalsWidget({
-    required List<Goal> goals,
-  }) async {
+  static Future<void> updateGoalsWidget({required List<Goal> goals}) async {
     try {
-      final weekly = goals.where((g) => g.timeframe == GoalTimeframe.weekly).toList();
-      final custom = goals.where((g) => g.timeframe == GoalTimeframe.custom).toList();
-      final monthly = goals.where((g) => g.timeframe == GoalTimeframe.monthly).toList();
+      final weekly = goals
+          .where((g) => g.timeframe == GoalTimeframe.weekly)
+          .toList();
+      final custom = goals
+          .where((g) => g.timeframe == GoalTimeframe.custom)
+          .toList();
+      final monthly = goals
+          .where((g) => g.timeframe == GoalTimeframe.monthly)
+          .toList();
 
       final goal1 = weekly.isNotEmpty
           ? weekly.first
-          : (custom.isNotEmpty ? custom.first : (goals.isNotEmpty ? goals.first : null));
-      final remaining = goals.where((g) => goal1 == null || g.id != goal1.id).toList();
-      final goal2 = monthly.where((g) => goal1 == null || g.id != goal1.id).isNotEmpty
+          : (custom.isNotEmpty
+                ? custom.first
+                : (goals.isNotEmpty ? goals.first : null));
+      final remaining = goals
+          .where((g) => goal1 == null || g.id != goal1.id)
+          .toList();
+      final goal2 =
+          monthly.where((g) => goal1 == null || g.id != goal1.id).isNotEmpty
           ? monthly.firstWhere((g) => goal1 == null || g.id != goal1.id)
           : (remaining.isNotEmpty ? remaining.first : null);
 
-      await HomeWidget.saveWidgetData<String>('goals_active_text', '${goals.length} Active Trajectory');
+      await HomeWidget.saveWidgetData<String>(
+        'goals_active_text',
+        '${goals.length} Active Trajectory',
+      );
 
       if (goal1 != null) {
-        final incomplete = goal1.milestones.where((m) => !m.isCompleted).toList();
-        final nextMilestone = incomplete.isNotEmpty ? 'Next: ${incomplete.first.title}' : 'All milestones complete';
-        final spanTag = goal1.timeframe == GoalTimeframe.custom ? ' (${goal1.totalSpanDays}d)' : '';
-        await HomeWidget.saveWidgetData<String>('goal_1_title', '${goal1.title}$spanTag');
-        await HomeWidget.saveWidgetData<String>('goal_1_progress', '${goal1.calculateEffectiveProgress()}%');
-        await HomeWidget.saveWidgetData<String>('goal_1_milestone', nextMilestone);
+        final incomplete = goal1.milestones
+            .where((m) => !m.isCompleted)
+            .toList();
+        final nextMilestone = incomplete.isNotEmpty
+            ? 'Next: ${incomplete.first.title}'
+            : 'All milestones complete';
+        final spanTag = goal1.timeframe == GoalTimeframe.custom
+            ? ' (${goal1.totalSpanDays}d)'
+            : '';
+        await HomeWidget.saveWidgetData<String>(
+          'goal_1_title',
+          '${goal1.title}$spanTag',
+        );
+        await HomeWidget.saveWidgetData<String>(
+          'goal_1_progress',
+          '${goal1.calculateEffectiveProgress()}%',
+        );
+        await HomeWidget.saveWidgetData<String>(
+          'goal_1_milestone',
+          nextMilestone,
+        );
       } else {
-        await HomeWidget.saveWidgetData<String>('goal_1_title', 'No active goal');
+        await HomeWidget.saveWidgetData<String>(
+          'goal_1_title',
+          'No active goal',
+        );
         await HomeWidget.saveWidgetData<String>('goal_1_progress', '0%');
-        await HomeWidget.saveWidgetData<String>('goal_1_milestone', 'Tap to set a weekly or sprint goal');
+        await HomeWidget.saveWidgetData<String>(
+          'goal_1_milestone',
+          'Tap to set a weekly or sprint goal',
+        );
       }
 
       if (goal2 != null) {
-        final incomplete = goal2.milestones.where((m) => !m.isCompleted).toList();
-        final nextMilestone = incomplete.isNotEmpty ? 'Next: ${incomplete.first.title}' : 'All milestones complete';
-        final spanTag = goal2.timeframe == GoalTimeframe.custom ? ' (${goal2.totalSpanDays}d)' : '';
-        await HomeWidget.saveWidgetData<String>('goal_2_title', '${goal2.title}$spanTag');
-        await HomeWidget.saveWidgetData<String>('goal_2_progress', '${goal2.calculateEffectiveProgress()}%');
-        await HomeWidget.saveWidgetData<String>('goal_2_milestone', nextMilestone);
+        final incomplete = goal2.milestones
+            .where((m) => !m.isCompleted)
+            .toList();
+        final nextMilestone = incomplete.isNotEmpty
+            ? 'Next: ${incomplete.first.title}'
+            : 'All milestones complete';
+        final spanTag = goal2.timeframe == GoalTimeframe.custom
+            ? ' (${goal2.totalSpanDays}d)'
+            : '';
+        await HomeWidget.saveWidgetData<String>(
+          'goal_2_title',
+          '${goal2.title}$spanTag',
+        );
+        await HomeWidget.saveWidgetData<String>(
+          'goal_2_progress',
+          '${goal2.calculateEffectiveProgress()}%',
+        );
+        await HomeWidget.saveWidgetData<String>(
+          'goal_2_milestone',
+          nextMilestone,
+        );
       } else {
         await HomeWidget.saveWidgetData<String>('goal_2_title', '');
         await HomeWidget.saveWidgetData<String>('goal_2_progress', '');
@@ -481,11 +836,19 @@ class HomeWidgetService {
   /// 4. Pin a Second Brain Knowledge Base Note to Home Widget
   static Future<void> pinNoteToWidget(Note note) async {
     try {
-      final lines = note.content.split('\n').where((l) => l.trim().isNotEmpty && !l.startsWith('#')).toList();
+      final lines = note.content
+          .split('\n')
+          .where((l) => l.trim().isNotEmpty && !l.startsWith('#'))
+          .toList();
       final snippet = lines.isNotEmpty ? lines.take(2).join(' ') : note.content;
-      final cleanSnippet = snippet.length > 140 ? '${snippet.substring(0, 140)}...' : snippet;
-      final tagStr = note.tags.isNotEmpty ? note.tags.map((t) => '#$t').take(2).join(' ') : '#knowledge';
-      final updatedStr = 'Updated ${DateFormat('MMM d').format(note.updatedAt)}';
+      final cleanSnippet = snippet.length > 140
+          ? '${snippet.substring(0, 140)}...'
+          : snippet;
+      final tagStr = note.tags.isNotEmpty
+          ? note.tags.map((t) => '#$t').take(2).join(' ')
+          : '#knowledge';
+      final updatedStr =
+          'Updated ${DateFormat('MMM d').format(note.updatedAt)}';
 
       await HomeWidget.saveWidgetData<String>('note_title', note.title);
       await HomeWidget.saveWidgetData<String>('note_tag', tagStr);
@@ -522,16 +885,22 @@ class HomeWidgetService {
   }) async {
     try {
       final days = last7DaysCompleted ?? List.filled(7, false);
-      final streakStr = unbrokenStreakDays > 0 ? '🔥 $unbrokenStreakDays DAYS UNBROKEN' : '0 DAYS STREAK';
+      final streakStr = unbrokenStreakDays > 0
+          ? '🔥 $unbrokenStreakDays DAYS UNBROKEN'
+          : '0 DAYS STREAK';
       final completedThisWeek = days.where((d) => d).length;
-      final summary = summaryText ?? '$completedThisWeek of 7 days completed this week';
+      final summary =
+          summaryText ?? '$completedThisWeek of 7 days completed this week';
 
       await HomeWidget.saveWidgetData<String>('streak_count_text', streakStr);
       await HomeWidget.saveWidgetData<String>('consistency_summary', summary);
 
       for (int i = 0; i < 7; i++) {
         final isDone = i < days.length ? days[i] : false;
-        await HomeWidget.saveWidgetData<bool>('consistency_day_${i + 1}', isDone);
+        await HomeWidget.saveWidgetData<bool>(
+          'consistency_day_${i + 1}',
+          isDone,
+        );
       }
 
       await HomeWidget.updateWidget(name: consistencyWidgetProvider);
@@ -544,11 +913,26 @@ class HomeWidgetService {
   }) async {
     try {
       if (readLaterNotes.isEmpty) {
-        await HomeWidget.saveWidgetData<String>('read_later_title', 'All Caught Up');
-        await HomeWidget.saveWidgetData<String>('read_later_tags', '#reading_list');
-        await HomeWidget.saveWidgetData<String>('read_later_estimate', '0-min read');
-        await HomeWidget.saveWidgetData<String>('read_later_subtext', 'No stale reading items');
-        await HomeWidget.saveWidgetData<String>('read_later_url', 'orbito://action/read_later');
+        await HomeWidget.saveWidgetData<String>(
+          'read_later_title',
+          'All Caught Up',
+        );
+        await HomeWidget.saveWidgetData<String>(
+          'read_later_tags',
+          '#reading_list',
+        );
+        await HomeWidget.saveWidgetData<String>(
+          'read_later_estimate',
+          '0-min read',
+        );
+        await HomeWidget.saveWidgetData<String>(
+          'read_later_subtext',
+          'No stale reading items',
+        );
+        await HomeWidget.saveWidgetData<String>(
+          'read_later_url',
+          'orbito://action/read_later',
+        );
         await HomeWidget.updateWidget(name: readLaterWidgetProvider);
         return;
       }
@@ -565,14 +949,18 @@ class HomeWidgetService {
           ? item.tags.map((t) => '#$t').take(2).join(' ')
           : '#reading_list';
       final ageDays = DateTime.now().difference(item.createdAt).inDays;
-      final subtext = ageDays > 0 ? 'Saved $ageDays days ago • Tap to open Notes' : 'Added today • Tap to open Notes';
+      final subtext = ageDays > 0
+          ? 'Saved $ageDays days ago • Tap to open Notes'
+          : 'Added today • Tap to open Notes';
 
       await HomeWidget.saveWidgetData<String>('read_later_title', item.title);
       await HomeWidget.saveWidgetData<String>('read_later_tags', tags);
       await HomeWidget.saveWidgetData<String>('read_later_estimate', est);
       await HomeWidget.saveWidgetData<String>('read_later_subtext', subtext);
-      await HomeWidget.saveWidgetData<String>('read_later_url', 'orbito://action/read_later');
-
+      await HomeWidget.saveWidgetData<String>(
+        'read_later_url',
+        'orbito://action/read_later',
+      );
       await HomeWidget.updateWidget(name: readLaterWidgetProvider);
     } catch (_) {}
   }
@@ -629,7 +1017,9 @@ class HomeWidgetService {
   }
 
   /// Universal Synchronizer: Syncs all 10 Android home-screen widgets from storage
-  static Future<void> syncAllWidgets({LocalStorageService? storageOverride}) async {
+  static Future<void> syncAllWidgets({
+    LocalStorageService? storageOverride,
+  }) async {
     if (kIsWeb) return;
     try {
       final LocalStorageService storage;
@@ -642,40 +1032,94 @@ class HomeWidgetService {
       final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
 
       // Habits
-      final habits = storage.getAllHabits().map((h) => Habit.fromMap(h)).toList();
-      final completions = storage.getCompletionsForDate(today).map((c) => HabitCompletion.fromMap(c)).toList();
+      final habits = storage
+          .getAllHabits()
+          .map((h) => Habit.fromMap(h))
+          .toList();
+      final completions = storage
+          .getCompletionsForDate(today)
+          .map((c) => HabitCompletion.fromMap(c))
+          .toList();
       await updateHabitsWidget(habits: habits, completions: completions);
 
       // Tasks
-      final tasks = storage.getTasksForDate(today).map((t) => TaskItem.fromMap(t)).toList();
+      final tasks = storage
+          .getTasksForDate(today)
+          .map((t) => TaskItem.fromMap(t))
+          .toList();
       await updateTasksWidget(tasks: tasks);
 
       // Goals
       final goals = storage.getAllGoals().map((g) => Goal.fromMap(g)).toList();
       await updateGoalsWidget(goals: goals);
 
-      // Notes (Latest note or neutral empty state)
+      // Notes (Latest note + full catalog for per-widget instance pinning)
       final notes = storage.getAllNotes().map((n) => Note.fromMap(n)).toList();
       if (notes.isNotEmpty) {
         notes.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+        await HomeWidget.saveWidgetData<String>(
+          'notes_catalog_json',
+          jsonEncode(
+            notes.map((n) {
+              final lines = n.content
+                  .split('\n')
+                  .where((l) => l.trim().isNotEmpty && !l.startsWith('#'))
+                  .toList();
+              final snippet = lines.isNotEmpty
+                  ? lines.take(2).join(' ')
+                  : n.content;
+              final cleanSnippet = snippet.length > 140
+                  ? '${snippet.substring(0, 140)}...'
+                  : snippet;
+              final tagStr = n.tags.isNotEmpty
+                  ? n.tags.map((t) => '#$t').take(2).join(' ')
+                  : '#knowledge';
+              final updatedStr =
+                  'Updated ${DateFormat('MMM d').format(n.updatedAt)}';
+              return {
+                'id': n.id,
+                'title': n.title,
+                'tag': tagStr,
+                'content': cleanSnippet,
+                'updated': updatedStr,
+              };
+            }).toList(),
+          ),
+        );
         await pinNoteToWidget(notes.first);
       } else {
+        await HomeWidget.saveWidgetData<String>('notes_catalog_json', '[]');
         await HomeWidget.saveWidgetData<String>('note_title', 'Knowledge Base');
         await HomeWidget.saveWidgetData<String>('note_tag', '#second_brain');
-        await HomeWidget.saveWidgetData<String>('note_content', 'No notes saved yet. Tap to capture your first insight.');
-        await HomeWidget.saveWidgetData<String>('note_updated', 'Tap to open Notes');
+        await HomeWidget.saveWidgetData<String>(
+          'note_content',
+          'No notes saved yet. Tap to capture your first insight.',
+        );
+        await HomeWidget.saveWidgetData<String>(
+          'note_updated',
+          'Tap to open Notes',
+        );
         await HomeWidget.updateWidget(name: noteWidgetProvider);
       }
 
       // Focus & Next Best Action
-      final focusSessions = storage.getAllFocusSessions().map((m) => FocusSession.fromMap(m)).toList();
-      final focusSummary = FocusAnalyticsEngine.summarize(sessions: focusSessions);
-      final nextAction = NextBestActionEngine.computeNextBestAction(todayTasks: tasks);
+      final focusSessions = storage
+          .getAllFocusSessions()
+          .map((m) => FocusSession.fromMap(m))
+          .toList();
+      final focusSummary = FocusAnalyticsEngine.summarize(
+        sessions: focusSessions,
+      );
+      final nextAction = NextBestActionEngine.computeNextBestAction(
+        todayTasks: tasks,
+      );
       final dockHeadline = focusSummary.today.totalMinutes > 0
           ? 'Focused ${focusSummary.today.formattedDuration} today • ${focusSummary.rankProfile.rankTitle}'
           : (nextAction != null
-              ? 'Next: ${nextAction.headline}'
-              : (tasks.any((t) => !t.isCompleted) ? 'Focus on today\'s flight path' : 'All systems clear'));
+                ? 'Next: ${nextAction.headline}'
+                : (tasks.any((t) => !t.isCompleted)
+                      ? 'Focus on today\'s flight path'
+                      : 'All systems clear'));
       await updateJarvisDockWidget(headline: dockHeadline);
       await updateFocusWidget(
         summary: focusSummary,
@@ -683,17 +1127,25 @@ class HomeWidgetService {
       );
 
       // Consistency Widget (Last 7 days + Best Real Streak)
-      final allCompletions = storage.getAllCompletions().map((c) => HabitCompletion.fromMap(c)).toList();
+      final allCompletions = storage
+          .getAllCompletions()
+          .map((c) => HabitCompletion.fromMap(c))
+          .toList();
       int bestHabitStreak = 0;
       for (final h in habits.where((hb) => hb.isActive)) {
         final hComps = allCompletions.where((c) => c.habitId == h.id).toList();
-        final s = StreakCalculator.calculateCurrentStreak(habit: h, completions: hComps);
+        final s = StreakCalculator.calculateCurrentStreak(
+          habit: h,
+          completions: hComps,
+        );
         if (s > bestHabitStreak) bestHabitStreak = s;
       }
 
       final last7 = <bool>[];
       for (int i = 6; i >= 0; i--) {
-        final d = DateFormat('yyyy-MM-dd').format(DateTime.now().subtract(Duration(days: i)));
+        final d = DateFormat(
+          'yyyy-MM-dd',
+        ).format(DateTime.now().subtract(Duration(days: i)));
         final dayCompletions = storage.getCompletionsForDate(d);
         last7.add(dayCompletions.isNotEmpty);
       }
@@ -720,7 +1172,11 @@ class HomeWidgetService {
         isEveningDone: isEveningDone,
       );
 
-      final userName = storage.getPreference('display_name', defaultValue: 'Explorer')?.toString() ?? 'Explorer';
+      final userName =
+          storage
+              .getPreference('display_name', defaultValue: 'Explorer')
+              ?.toString() ??
+          'Explorer';
       final readiness = JarvisProtocolEngine.computeReadinessIndex(
         userName: userName,
         todayTasks: tasks,
@@ -733,17 +1189,20 @@ class HomeWidgetService {
       final doneTasks = tasks.where((t) => t.isCompleted).length;
       final activeHabits = habits.where((h) => h.isActive).toList();
       final doneHabits = activeHabits
-          .where((h) => completions.any((c) => c.habitId == h.id && c.isCompleted))
+          .where(
+            (h) => completions.any((c) => c.habitId == h.id && c.isCompleted),
+          )
           .length;
       final nextHeadline = nextAction != null
           ? 'Next: ${nextAction.headline}'
           : (doneTasks == tasks.length && tasks.isNotEmpty
-              ? 'All today\'s tasks complete'
-              : 'Tap + to plan today\'s focus');
+                ? 'All today\'s tasks complete'
+                : 'Tap + to plan today\'s focus');
       await updateReadinessWidget(
         report: readiness,
         nextActionHeadline: nextHeadline,
-        breakdownText: 'Tasks $doneTasks/${tasks.length} • Habits $doneHabits/${activeHabits.length} • Focus ${focusSummary.today.formattedDuration}',
+        breakdownText:
+            'Tasks $doneTasks/${tasks.length} • Habits $doneHabits/${activeHabits.length} • Focus ${focusSummary.today.formattedDuration}',
       );
     } catch (_) {}
   }

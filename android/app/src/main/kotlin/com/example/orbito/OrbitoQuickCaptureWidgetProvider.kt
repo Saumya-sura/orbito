@@ -3,9 +3,7 @@ package com.example.orbito
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.SharedPreferences
-import android.net.Uri
 import android.widget.RemoteViews
-import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetProvider
 
 class OrbitoQuickCaptureWidgetProvider : HomeWidgetProvider() {
@@ -25,40 +23,32 @@ class OrbitoQuickCaptureWidgetProvider : HomeWidgetProvider() {
                 setTextViewText(R.id.widget_quick_morning_btn, morningStatus)
                 setTextViewText(R.id.widget_quick_evening_btn, eveningStatus)
 
+                val popupIntent = OrbitoWidgetIntents.popup(
+                    context,
+                    WidgetQuickCaptureActivity::class.java,
+                    4201
+                )
+                setOnClickPendingIntent(R.id.widget_quick_capture_container, popupIntent)
+                setOnClickPendingIntent(R.id.widget_quick_capture_btn, popupIntent)
+
                 setOnClickPendingIntent(
-                    R.id.widget_quick_capture_btn,
-                    HomeWidgetLaunchIntent.getActivity(
-                        context,
-                        MainActivity::class.java,
-                        Uri.parse("orbito://capture")
-                    )
+                    R.id.widget_quick_jarvis_btn,
+                    OrbitoWidgetIntents.activity(context, "orbito://jarvis?listen=true")
                 )
 
                 setOnClickPendingIntent(
                     R.id.widget_quick_morning_btn,
-                    HomeWidgetLaunchIntent.getActivity(
-                        context,
-                        MainActivity::class.java,
-                        Uri.parse("orbito://planner?routine=morning")
-                    )
+                    OrbitoWidgetIntents.activity(context, "orbito://planner?routine=morning")
                 )
 
                 setOnClickPendingIntent(
                     R.id.widget_quick_evening_btn,
-                    HomeWidgetLaunchIntent.getActivity(
-                        context,
-                        MainActivity::class.java,
-                        Uri.parse("orbito://planner?routine=evening")
-                    )
+                    OrbitoWidgetIntents.activity(context, "orbito://planner?routine=evening")
                 )
 
                 setOnClickPendingIntent(
-                    R.id.widget_quick_jarvis_btn,
-                    HomeWidgetLaunchIntent.getActivity(
-                        context,
-                        MainActivity::class.java,
-                        Uri.parse("orbito://jarvis")
-                    )
+                    R.id.widget_quick_voice_btn,
+                    OrbitoWidgetIntents.activity(context, "orbito://capture?mic=true")
                 )
             }
             appWidgetManager.updateAppWidget(appWidgetId, views)

@@ -24,11 +24,17 @@ import 'package:orbito/shared/models/common_enums.dart';
 import 'package:orbito/core/services/jarvis_voice_service.dart';
 import 'package:uuid/uuid.dart';
 import 'jarvis_focus_sprint_dialog.dart';
+import 'voice_modulation_bars.dart';
 
 class JarvisConsoleDialog extends StatefulWidget {
   final VoidCallback onStateModified;
+  final bool autoStartListening;
 
-  const JarvisConsoleDialog({super.key, required this.onStateModified});
+  const JarvisConsoleDialog({
+    super.key,
+    required this.onStateModified,
+    this.autoStartListening = false,
+  });
 
   @override
   State<JarvisConsoleDialog> createState() => _JarvisConsoleDialogState();
@@ -47,6 +53,8 @@ class _JarvisConsoleDialogState extends State<JarvisConsoleDialog> with TickerPr
   bool _isVoiceOutputEnabled = true;
   bool _isListening = false;
   bool _isHandsFreeAmbient = false;
+  bool _showModulationPanel = false;
+  String? _voiceStatusBanner;
   final List<({String label, Future<void> Function() revert})> _undoStack = [];
 
   final List<String> _quickProtocols = [
@@ -72,12 +80,22 @@ class _JarvisConsoleDialogState extends State<JarvisConsoleDialog> with TickerPr
 
     _refreshTelemetry();
 
-    // Initialize TTS and speak initial greeting if voice output is enabled
-    JarvisVoiceService().init().then((_) {
-      if (_isVoiceOutputEnabled && mounted) {
-        JarvisVoiceService().speak(_currentDialogue);
-      }
-    });
+    if (widget.autoStartListening) {
+      _currentDialogue =
+          'At your service, ${AppPreferencesController().displayName}. Listening for your voice command...';
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_isListening) {
+          _toggleListening();
+        }
+      });
+    } else {
+      // Initialize TTS and speak initial greeting if voice output is enabled
+      JarvisVoiceService().init().then((_) {
+        if (_isVoiceOutputEnabled && mounted && !_isListening) {
+          JarvisVoiceService().speak(_currentDialogue);
+        }
+      });
+    }
   }
 
   @override
@@ -97,16 +115,18 @@ class _JarvisConsoleDialogState extends State<JarvisConsoleDialog> with TickerPr
       if (mounted) {
         setState(() {
           _isHandsFreeAmbient = false;
+          _voiceStatusBanner = null;
         });
       }
     } else {
       if (mounted) {
         setState(() {
           _isHandsFreeAmbient = true;
-          _isVoiceOutputEnabled = true; // Auto-enable voice responses for hands-free loop
+          _isVoiceOutputEnabled = true;
+          _voiceStatusBanner = null;
         });
       }
-      await JarvisVoiceService().startAmbientMode(
+      final started = await JarvisVoiceService().startAmbientMode(
         onCommandReceived: (command) {
           if (mounted) {
             _executeCommand(command);
@@ -115,12 +135,29 @@ class _JarvisConsoleDialogState extends State<JarvisConsoleDialog> with TickerPr
         onWakeWordDetected: () {
           if (mounted) {
             setState(() {
+              _voiceStatusBanner = null;
               _currentDialogue =
                   'Wake word detected. Listening for command, ${AppPreferencesController().displayName}...';
             });
           }
         },
+        onError: (err) {
+          if (mounted) {
+            setState(() {
+              _voiceStatusBanner = err;
+            });
+          }
+        },
       );
+      if (!started && mounted) {
+        setState(() {
+          _isHandsFreeAmbient = false;
+          _voiceStatusBanner = JarvisVoiceService().speechErrorNotifier.value ??
+              'Hands-free voice could not start. Check mic permission or browser support.';
+          _currentDialogue = _voiceStatusBanner!;
+        });
+        return;
+      }
       if (mounted && _isVoiceOutputEnabled) {
         JarvisVoiceService().speak('Hands-free desk mode activated. I am listening for "Hey Jarvis".');
       }
@@ -129,27 +166,60 @@ class _JarvisConsoleDialogState extends State<JarvisConsoleDialog> with TickerPr
 
   Future<void> _toggleListening() async {
     if (_isListening) {
+      final spoken = _commandController.text.trim();
       await JarvisVoiceService().stopListening();
-      if (mounted) setState(() => _isListening = false);
+      if (mounted) {
+        setState(() {
+          _isListening = false;
+        });
+        if (spoken.isNotEmpty) {
+          _executeCommand(spoken);
+        }
+      }
     } else {
-      if (mounted) setState(() => _isListening = true);
+      if (mounted) {
+        setState(() {
+          _isListening = true;
+          _voiceStatusBanner = null;
+        });
+      }
       await JarvisVoiceService().startListening(
         onResult: (words) {
           if (mounted) {
             setState(() {
-              _commandController.text = words;
+              _commandController.value = TextEditingValue(
+                text: words,
+                selection: TextSelection.collapsed(offset: words.length),
+              );
             });
           }
         },
         onFinal: (words) {
           if (mounted) {
             setState(() {
-              _commandController.text = words;
+              _commandController.value = TextEditingValue(
+                text: words,
+                selection: TextSelection.collapsed(offset: words.length),
+              );
               _isListening = false;
             });
             if (words.trim().isNotEmpty) {
               _executeCommand(words);
             }
+          }
+        },
+        onStop: () {
+          if (mounted && _isListening) {
+            setState(() => _isListening = false);
+          }
+        },
+        onError: (err) {
+          if (mounted) {
+            setState(() {
+              _isListening = false;
+              _voiceStatusBanner = err;
+              _currentDialogue = err;
+            });
           }
         },
       );
@@ -593,6 +663,20 @@ class _JarvisConsoleDialogState extends State<JarvisConsoleDialog> with TickerPr
                         padding: EdgeInsets.zero,
                         constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
                         icon: Icon(
+                          Icons.tune,
+                          color: _showModulationPanel ? luminousSage : Colors.white70,
+                          size: 19,
+                        ),
+                        tooltip: 'Voice Modulation (Pitch & Speed)',
+                        onPressed: () {
+                          setState(() => _showModulationPanel = !_showModulationPanel);
+                        },
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                        icon: Icon(
                           _isVoiceOutputEnabled ? Icons.volume_up : Icons.volume_off,
                           color: _isVoiceOutputEnabled ? luminousSage : Colors.grey,
                           size: 19,
@@ -620,6 +704,8 @@ class _JarvisConsoleDialogState extends State<JarvisConsoleDialog> with TickerPr
               ),
             ),
 
+            if (_showModulationPanel) _buildModulationDrawer(luminousSage),
+
             // Middle Content: Reactor Animation & Telemetry
             Expanded(
               child: SingleChildScrollView(
@@ -628,16 +714,25 @@ class _JarvisConsoleDialogState extends State<JarvisConsoleDialog> with TickerPr
                   children: [
                     SizedBox(height: isCompactViewport ? 4 : 10),
 
-                    // Luminous Reactor Core Animation
+                    // Luminous Reactor Core Animation (modulated live by voice/mic level)
                     Center(
                       child: SizedBox(
                         width: reactorBoxSize,
                         height: reactorBoxSize,
                         child: AnimatedBuilder(
-                          animation: Listenable.merge([_rotationController, _pulseController]),
+                          animation: Listenable.merge([
+                            _rotationController,
+                            _pulseController,
+                            JarvisVoiceService().voiceLevelNotifier,
+                            JarvisVoiceService().speakingNotifier,
+                          ]),
                           builder: (context, child) {
                             final pulse = _pulseController.value;
                             final angle = _rotationController.value * 2 * math.pi;
+                            final voiceLevel = JarvisVoiceService().voiceLevelNotifier.value;
+                            final isSpeakingNow = JarvisVoiceService().speakingNotifier.value;
+                            final isAudioActive = _isListening || isSpeakingNow || _isHandsFreeAmbient;
+                            final reactiveColor = _isListening ? Colors.redAccent : luminousSage;
 
                             return Stack(
                               alignment: Alignment.center,
@@ -646,27 +741,31 @@ class _JarvisConsoleDialogState extends State<JarvisConsoleDialog> with TickerPr
                                 Transform.rotate(
                                   angle: angle,
                                   child: Container(
-                                    width: outerRingSize + (pulse * 8),
-                                    height: outerRingSize + (pulse * 8),
+                                    width: outerRingSize + (pulse * 8) + (voiceLevel * 18),
+                                    height: outerRingSize + (pulse * 8) + (voiceLevel * 18),
                                     decoration: BoxDecoration(
                                       shape: BoxShape.circle,
                                       border: Border.all(
-                                        color: luminousSage.withValues(alpha: 0.25),
-                                        width: 1.5,
+                                        color: reactiveColor.withValues(
+                                          alpha: isAudioActive ? (0.3 + voiceLevel * 0.45).clamp(0.3, 0.85) : 0.25,
+                                        ),
+                                        width: isAudioActive ? (1.5 + voiceLevel * 1.5) : 1.5,
                                       ),
                                     ),
                                   ),
                                 ),
                                 // Counter-rotating segmented ring
                                 Transform.rotate(
-                                  angle: -angle * 1.5,
+                                  angle: -angle * (1.5 + voiceLevel * 0.8),
                                   child: Container(
-                                    width: innerRingSize,
-                                    height: innerRingSize,
+                                    width: innerRingSize + (voiceLevel * 10),
+                                    height: innerRingSize + (voiceLevel * 10),
                                     decoration: BoxDecoration(
                                       shape: BoxShape.circle,
                                       border: Border.all(
-                                        color: forestAccent.withValues(alpha: 0.5),
+                                        color: (_isListening ? Colors.redAccent : forestAccent).withValues(
+                                          alpha: isAudioActive ? 0.68 : 0.5,
+                                        ),
                                         width: 2.5,
                                       ),
                                     ),
@@ -674,22 +773,29 @@ class _JarvisConsoleDialogState extends State<JarvisConsoleDialog> with TickerPr
                                 ),
                                 // Inner glowing core
                                 Container(
-                                  width: coreSize,
-                                  height: coreSize,
+                                  width: coreSize + (voiceLevel * 8),
+                                  height: coreSize + (voiceLevel * 8),
                                   decoration: BoxDecoration(
                                     shape: BoxShape.circle,
-                                    color: forestAccent.withValues(alpha: 0.4),
+                                    color: (_isListening ? Colors.redAccent : forestAccent)
+                                        .withValues(alpha: _isListening ? 0.35 : 0.4),
                                     boxShadow: [
                                       BoxShadow(
-                                        color: luminousSage.withValues(alpha: 0.35 + (pulse * 0.2)),
-                                        blurRadius: 24,
-                                        spreadRadius: 5,
+                                        color: reactiveColor.withValues(
+                                          alpha: (0.32 + (pulse * 0.18) + (voiceLevel * 0.3)).clamp(0.25, 0.9),
+                                        ),
+                                        blurRadius: 22 + (voiceLevel * 18),
+                                        spreadRadius: 4 + (voiceLevel * 5),
                                       ),
                                     ],
                                   ),
                                   child: Center(
                                     child: Icon(
-                                      _isProcessing ? Icons.memory : Icons.graphic_eq,
+                                      _isProcessing
+                                          ? Icons.memory
+                                          : _isListening
+                                              ? Icons.mic
+                                              : Icons.graphic_eq,
                                       color: Colors.white,
                                       size: isCompactViewport ? 24 : 32,
                                     ),
@@ -700,6 +806,51 @@ class _JarvisConsoleDialogState extends State<JarvisConsoleDialog> with TickerPr
                           },
                         ),
                       ),
+                    ),
+                    // Live Voice Modulation Visualizer Strip
+                    AnimatedBuilder(
+                      animation: Listenable.merge([
+                        _pulseController,
+                        JarvisVoiceService().voiceLevelNotifier,
+                        JarvisVoiceService().speakingNotifier,
+                      ]),
+                      builder: (context, _) {
+                        final level = JarvisVoiceService().voiceLevelNotifier.value;
+                        final isSpeakingNow = JarvisVoiceService().speakingNotifier.value;
+                        final showMeter = _isListening || isSpeakingNow || level > 0.02;
+                        if (!showMeter) return const SizedBox.shrink();
+
+                        final color = _isListening ? Colors.redAccent : luminousSage;
+                        final statusLabel = _isListening
+                            ? 'MIC MODULATION ACTIVE'
+                            : 'VOCAL MODULATION ACTIVE';
+
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Column(
+                            children: [
+                              VoiceModulationBars(
+                                level: level,
+                                phase: _pulseController.value,
+                                active: true,
+                                color: color,
+                                barCount: 11,
+                                maxHeight: 22,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                statusLabel,
+                                style: TextStyle(
+                                  color: color,
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.bold,
+                                  letterSpacing: 1.0,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
                     // Ambient Hands-Free Status Badge
                     if (_isHandsFreeAmbient) ...[
@@ -767,11 +918,52 @@ class _JarvisConsoleDialogState extends State<JarvisConsoleDialog> with TickerPr
                                 fontStyle: FontStyle.italic,
                                 color: Color(0xFFB0C4B8),
                               ),
-                              maxLines: 1,
+                              maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
                           );
                         },
+                      ),
+                    ],
+                    if (_isListening && !_isHandsFreeAmbient) ...[
+                      const SizedBox(height: 10),
+                      ValueListenableBuilder<String>(
+                        valueListenable: JarvisVoiceService().liveTranscriptNotifier,
+                        builder: (context, transcript, _) {
+                          return Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: Colors.redAccent.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: Colors.redAccent.withValues(alpha: 0.35)),
+                            ),
+                            child: Text(
+                              transcript.isEmpty
+                                  ? 'Listening... speak your command now'
+                                  : 'Heard: "$transcript"',
+                              style: const TextStyle(fontSize: 11, color: Colors.white),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                    if (_voiceStatusBanner != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.amber.withValues(alpha: 0.35)),
+                        ),
+                        child: Text(
+                          _voiceStatusBanner!,
+                          style: const TextStyle(fontSize: 11, color: Colors.amberAccent),
+                        ),
                       ),
                     ],
                     SizedBox(height: isCompactViewport ? 12 : 16),
@@ -1062,6 +1254,151 @@ class _JarvisConsoleDialogState extends State<JarvisConsoleDialog> with TickerPr
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildModulationDrawer(Color luminousSage) {
+    final prefs = AppPreferencesController();
+    return AnimatedBuilder(
+      animation: prefs,
+      builder: (context, _) {
+        return Container(
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFF151C18),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: luminousSage.withValues(alpha: 0.35)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'VOICE MODULATION // PITCH & PACE',
+                    style: TextStyle(
+                      color: luminousSage,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.0,
+                    ),
+                  ),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      foregroundColor: luminousSage,
+                    ),
+                    icon: const Icon(Icons.play_arrow, size: 15),
+                    label: const Text('Test Voice', style: TextStyle(fontSize: 11)),
+                    onPressed: () {
+                      setState(() => _isVoiceOutputEnabled = true);
+                      JarvisVoiceService().speak(
+                        'Voice modulation calibrated, ${prefs.displayName}.',
+                      );
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  _buildModulationPresetChip('Deep', 0.80, 0.45, luminousSage, prefs),
+                  _buildModulationPresetChip('Natural', 1.00, 0.50, luminousSage, prefs),
+                  _buildModulationPresetChip('Crisp', 1.20, 0.58, luminousSage, prefs),
+                ],
+              ),
+              Row(
+                children: [
+                  const SizedBox(
+                    width: 54,
+                    child: Text('Pitch', style: TextStyle(color: Colors.white70, fontSize: 11)),
+                  ),
+                  Expanded(
+                    child: Slider(
+                      value: prefs.jarvisVoicePitch,
+                      min: 0.6,
+                      max: 1.4,
+                      divisions: 16,
+                      activeColor: luminousSage,
+                      onChanged: (v) {
+                        JarvisVoiceService().applyVoiceModulation(pitch: v);
+                      },
+                    ),
+                  ),
+                  SizedBox(
+                    width: 44,
+                    child: Text(
+                      '${prefs.jarvisVoicePitch.toStringAsFixed(2)}x',
+                      style: const TextStyle(color: Colors.white70, fontSize: 11),
+                    ),
+                  ),
+                ],
+              ),
+              Row(
+                children: [
+                  const SizedBox(
+                    width: 54,
+                    child: Text('Speed', style: TextStyle(color: Colors.white70, fontSize: 11)),
+                  ),
+                  Expanded(
+                    child: Slider(
+                      value: prefs.jarvisVoiceSpeed,
+                      min: 0.3,
+                      max: 0.85,
+                      divisions: 11,
+                      activeColor: luminousSage,
+                      onChanged: (v) {
+                        JarvisVoiceService().applyVoiceModulation(rate: v);
+                      },
+                    ),
+                  ),
+                  SizedBox(
+                    width: 44,
+                    child: Text(
+                      '${prefs.jarvisVoiceSpeed.toStringAsFixed(2)}x',
+                      style: const TextStyle(color: Colors.white70, fontSize: 11),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildModulationPresetChip(
+    String label,
+    double pitch,
+    double speed,
+    Color luminousSage,
+    AppPreferencesController prefs,
+  ) {
+    final selected = (prefs.jarvisVoicePitch - pitch).abs() < 0.04 &&
+        (prefs.jarvisVoiceSpeed - speed).abs() < 0.04;
+    return ChoiceChip(
+      label: Text(label, style: const TextStyle(fontSize: 10.5)),
+      selected: selected,
+      visualDensity: VisualDensity.compact,
+      selectedColor: luminousSage.withValues(alpha: 0.25),
+      backgroundColor: Colors.white.withValues(alpha: 0.06),
+      labelStyle: TextStyle(
+        color: selected ? luminousSage : Colors.white70,
+        fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+      ),
+      side: BorderSide(
+        color: selected ? luminousSage : Colors.white24,
+      ),
+      onSelected: (_) {
+        JarvisVoiceService().applyVoiceModulation(pitch: pitch, rate: speed);
+      },
     );
   }
 }

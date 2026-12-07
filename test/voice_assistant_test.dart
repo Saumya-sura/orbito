@@ -1,8 +1,11 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orbito/core/services/app_preferences_controller.dart';
 import 'package:orbito/features/assistant/domain/services/voice_braindump_parser.dart';
 import 'package:orbito/features/assistant/domain/services/voice_briefing_generator.dart';
 import 'package:orbito/features/assistant/domain/services/voice_command_recognizer.dart';
 import 'package:orbito/core/services/jarvis_voice_service.dart';
+import 'package:orbito/features/assistant/presentation/widgets/voice_modulation_bars.dart';
 import 'package:orbito/features/habits/domain/models/habit.dart';
 import 'package:orbito/features/planner/domain/models/task_item.dart';
 import 'package:orbito/shared/models/common_enums.dart';
@@ -206,6 +209,80 @@ void main() {
       await service.stopAmbientMode();
       expect(service.isSpeaking, isFalse);
       expect(service.isListening, isFalse);
+    });
+
+    test('formatSpeechError translates browser/device STT errors clearly and startListening invokes onStop/onError when unavailable', () async {
+      expect(
+        JarvisVoiceService.formatSpeechError('network'),
+        contains('Brave disables Web Speech'),
+      );
+      expect(
+        JarvisVoiceService.formatSpeechError('not-allowed'),
+        contains('Microphone permission denied'),
+      );
+      expect(
+        JarvisVoiceService.formatSpeechError('error_no_match'),
+        contains('No speech was detected'),
+      );
+
+      final service = JarvisVoiceService();
+      String? err;
+      var stopped = false;
+      final started = await service.startListening(
+        onResult: (_) {},
+        onError: (msg) => err = msg,
+        onStop: () => stopped = true,
+      );
+      expect(started, isFalse);
+      expect(stopped, isTrue);
+      expect(err, isNotNull);
+      expect(service.isListening, isFalse);
+    });
+
+    test('normalizeSoundLevel scales negative dB and positive linear levels cleanly', () {
+      expect(JarvisVoiceService.normalizeSoundLevel(-2.0), closeTo(0.0, 0.001));
+      expect(JarvisVoiceService.normalizeSoundLevel(10.0), closeTo(1.0, 0.001));
+      expect(JarvisVoiceService.normalizeSoundLevel(5.0), closeTo(0.5, 0.001));
+      expect(JarvisVoiceService.normalizeSoundLevel(120.0), closeTo(1.0, 0.001));
+    });
+
+    test('AppPreferencesController clamps voice pitch and speed modulation bounds', () async {
+      final prefs = AppPreferencesController();
+      await prefs.setJarvisVoiceModulation(pitch: 2.5, speed: 0.1);
+      expect(prefs.jarvisVoicePitch, equals(1.4));
+      expect(prefs.jarvisVoiceSpeed, equals(0.3));
+
+      await prefs.setJarvisVoiceModulation(pitch: 1.0, speed: 0.5);
+      expect(prefs.jarvisVoicePitch, equals(1.0));
+      expect(prefs.jarvisVoiceSpeed, equals(0.5));
+    });
+
+    testWidgets('VoiceModulationBars renders equalizer bars cleanly in idle and active states',
+        (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                VoiceModulationBars(
+                  level: 0.0,
+                  phase: 0.0,
+                  active: false,
+                  color: Colors.teal,
+                ),
+                VoiceModulationBars(
+                  level: 0.85,
+                  phase: 0.4,
+                  active: true,
+                  color: Colors.redAccent,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(VoiceModulationBars), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
     });
   });
 
