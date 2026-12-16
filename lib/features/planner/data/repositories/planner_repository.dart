@@ -1,3 +1,5 @@
+import 'package:intl/intl.dart';
+import 'package:uuid/uuid.dart';
 import '../../../../core/di/service_locator.dart';
 import '../../../../core/network/supabase_service.dart';
 import '../../../../core/storage/local_storage_service.dart';
@@ -62,7 +64,11 @@ class PlannerRepository {
       try {
         final payload = Map<String, dynamic>.from(map);
         payload['user_id'] = _supabase.currentUser!.id;
-        await _supabase.client!.from('tasks').upsert(payload);
+        await SupabaseService.upsertWithOptionalColumnFallback(
+          _supabase.client!,
+          'tasks',
+          payload,
+        );
       } catch (_) {
         await _storage.addToSyncQueue('task_${task.id}', {
           'table': 'tasks',
@@ -193,5 +199,178 @@ class PlannerRepository {
       });
     }
     _notifyChanged();
+  }
+
+  // --- Recurring Tasks & Rollover ---
+  String? getTaskRecurrence(String taskId) => _storage.getTaskRecurrence(taskId);
+
+  Future<void> setTaskRecurrence(String taskId, String? rule) =>
+      _storage.setTaskRecurrence(taskId, rule);
+
+  /// Computes next scheduled date string (`yyyy-MM-dd`) for `'daily'`, `'weekdays'`, `'weekly'`, or `'monthly'`.
+  static String computeNextRecurrenceDate(String currentDateStr, String rule) {
+    final base = DateTime.tryParse(currentDateStr) ?? DateTime.now();
+    DateTime next;
+    switch (rule.toLowerCase()) {
+      case 'weekdays':
+        next = base.add(const Duration(days: 1));
+        while (next.weekday == DateTime.saturday || next.weekday == DateTime.sunday) {
+          next = next.add(const Duration(days: 1));
+        }
+        break;
+      case 'weekly':
+        next = base.add(const Duration(days: 7));
+        break;
+      case 'monthly':
+        final nextMonth = base.month == 12 ? 1 : base.month + 1;
+        final nextYear = base.month == 12 ? base.year + 1 : base.year;
+        final maxDay = DateTime(nextYear, nextMonth + 1, 0).day;
+        next = DateTime(nextYear, nextMonth, base.day.clamp(1, maxDay));
+        break;
+      case 'daily':
+      default:
+        next = base.add(const Duration(days: 1));
+        break;
+    }
+    return DateFormat('yyyy-MM-dd').format(next);
+  }
+
+  /// Spawns the next recurring occurrence when a recurring task is completed.
+  Future<TaskItem?> scheduleNextRecurrenceIfNeeded(TaskItem completedTask) async {
+    final rule = getTaskRecurrence(completedTask.id);
+    if (rule == null || rule.isEmpty) return null;
+
+    final nextDate = computeNextRecurrenceDate(completedTask.plannedDate, rule);
+    final existingOnNext = getTasksForDate(nextDate);
+    final duplicate = existingOnNext.any(
+      (t) => t.title.trim().toLowerCase() == completedTask.title.trim().toLowerCase(),
+    );
+    if (duplicate) return null;
+
+    final nextTask = TaskItem(
+      id: const Uuid().v4(),
+      title: completedTask.title,
+      description: completedTask.description,
+      priority: completedTask.priority,
+      status: TaskStatus.notStarted,
+      plannedDate: nextDate,
+      dueTime: completedTask.dueTime,
+      estimatedDurationMinutes: completedTask.estimatedDurationMinutes,
+      category: completedTask.category,
+      isTopPriority: false,
+      urlLink: completedTask.urlLink,
+      subtasks: completedTask.subtasks
+          .map((s) => s.copyWith(isCompleted: false))
+          .toList(),
+      connectedGoalId: completedTask.connectedGoalId,
+      connectedNoteIds: completedTask.connectedNoteIds,
+      createdAt: DateTime.now(),
+    );
+    await saveTask(nextTask);
+    await setTaskRecurrence(nextTask.id, rule);
+    return nextTask;
+  }
+
+  // --- Someday / Waiting For Parking Lot ---
+  static const String somedaySentinelDate = '2099-12-31';
+
+  List<TaskItem> getSomedayTasks() {
+    return _storage
+        .getTasksForDate(somedaySentinelDate)
+        .map((m) => TaskItem.fromMap(m))
+        .toList();
+  }
+
+  Future<void> moveTaskToSomeday(TaskItem task) async {
+    await saveTask(
+      task.copyWith(
+        plannedDate: somedaySentinelDate,
+        isTopPriority: false,
+      ),
+    );
+  }
+
+  Future<void> pullTaskFromSomeday(TaskItem task, String targetDateStr) async {
+    await saveTask(
+      task.copyWith(
+        plannedDate: targetDateStr,
+      ),
+    );
+  }
+
+  // --- Day & Week Blueprints ---
+  static const List<Map<String, dynamic>> _builtInBlueprints = [
+    {
+      'id': 'builtin_deep_craft',
+      'name': 'Deep Craft Focus Day',
+      'is_builtin': true,
+      'items': [
+        {'title': '2h Uninterrupted Deep Build', 'priority': 'high', 'due_time': 'morning', 'duration': 90, 'category': 'Career'},
+        {'title': 'Code / Spec Review & PRs', 'priority': 'medium', 'due_time': 'afternoon', 'duration': 45, 'category': 'Career'},
+        {'title': 'Async Inbox & Team Sync', 'priority': 'low', 'due_time': 'evening', 'duration': 30, 'category': 'Personal'},
+      ],
+    },
+    {
+      'id': 'builtin_weekly_reset',
+      'name': 'Sunday Weekly Reset',
+      'is_builtin': true,
+      'items': [
+        {'title': 'Clear Inbox & Review Yesterday', 'priority': 'medium', 'due_time': 'morning', 'duration': 30, 'category': 'Personal'},
+        {'title': 'Update Weekly Goals & Milestones', 'priority': 'high', 'due_time': 'afternoon', 'duration': 45, 'category': 'Personal Growth'},
+        {'title': 'Prep Monday Top 3 Priorities', 'priority': 'high', 'due_time': 'evening', 'duration': 20, 'category': 'Personal'},
+      ],
+    },
+  ];
+
+  List<Map<String, dynamic>> getDayBlueprints() {
+    final custom = _storage.getDayBlueprints();
+    return [..._builtInBlueprints, ...custom];
+  }
+
+  Future<void> saveBlueprintFromTasks(String name, List<TaskItem> tasks) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty || tasks.isEmpty) return;
+    final bp = {
+      'id': const Uuid().v4(),
+      'name': cleanName,
+      'is_builtin': false,
+      'items': tasks
+          .map((t) => {
+                'title': t.title,
+                'priority': t.priority.name,
+                'due_time': t.dueTime,
+                'duration': t.estimatedDurationMinutes,
+                'category': t.category,
+              })
+          .toList(),
+    };
+    await _storage.saveDayBlueprint(bp);
+  }
+
+  Future<void> deleteBlueprint(String id) => _storage.deleteDayBlueprint(id);
+
+  Future<List<TaskItem>> applyBlueprintToDate(String blueprintId, String targetDateStr) async {
+    final bp = getDayBlueprints().where((b) => b['id']?.toString() == blueprintId).firstOrNull;
+    if (bp == null) return const [];
+    final rawItems = bp['items'];
+    if (rawItems is! List) return const [];
+    final created = <TaskItem>[];
+    for (final raw in rawItems) {
+      if (raw is! Map) continue;
+      final t = TaskItem(
+        id: const Uuid().v4(),
+        title: raw['title']?.toString() ?? 'Blueprint Task',
+        priority: Priority.fromString(raw['priority']?.toString()),
+        status: TaskStatus.notStarted,
+        plannedDate: targetDateStr,
+        dueTime: raw['due_time']?.toString(),
+        estimatedDurationMinutes: (raw['duration'] as num?)?.toInt() ?? 30,
+        category: raw['category']?.toString() ?? 'Personal',
+        createdAt: DateTime.now(),
+      );
+      await saveTask(t);
+      created.add(t);
+    }
+    return created;
   }
 }

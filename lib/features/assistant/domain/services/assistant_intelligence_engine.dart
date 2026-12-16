@@ -5,7 +5,18 @@ import '../../../habits/domain/models/habit_completion.dart';
 import '../../../planner/domain/models/task_item.dart';
 import '../../../knowledge_base/domain/models/note.dart';
 import '../../../goals/domain/models/goal.dart';
+import '../../../focus/domain/models/focus_session.dart';
 import '../models/weekly_focus_contract.dart';
+
+class ReadinessReport {
+  final int overallScore;
+  final String statusGrade;
+
+  const ReadinessReport({
+    required this.overallScore,
+    required this.statusGrade,
+  });
+}
 
 class WorkloadRealityEvaluation {
   final double totalEstimatedHours;
@@ -197,6 +208,55 @@ class AssistantIntelligenceEngine {
       strategicRationale: 'Focusing on 3 strategic anchors eliminates context switching and drives tangible progress on your monthly goals.',
       isApproved: false,
       createdAt: DateTime.now(),
+    );
+  }
+
+  /// Computes a composite daily readiness score across tasks, habits, rituals, and focus blocks.
+  static ReadinessReport computeReadinessIndex({
+    required String userName,
+    required List<TaskItem> todayTasks,
+    required List<Habit> scheduledHabits,
+    required List<HabitCompletion> todayCompletions,
+    required bool isMorningDone,
+    required bool isEveningDone,
+    List<FocusSession> focusSessions = const [],
+  }) {
+    final activeHabits = scheduledHabits.where((h) => h.isActive).toList();
+    final taskRatio = todayTasks.isEmpty
+        ? 0.6
+        : todayTasks.where((t) => t.isCompleted).length / todayTasks.length;
+    final habitRatio = activeHabits.isEmpty
+        ? 0.6
+        : activeHabits
+                .where((h) => todayCompletions
+                    .any((c) => c.habitId == h.id && c.isCompleted))
+                .length /
+            activeHabits.length;
+
+    final todayIso = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final todayFocusMinutes = focusSessions
+        .where((s) => s.isCompleted && s.sessionDate == todayIso)
+        .fold<int>(0, (sum, s) => sum + (s.actualDurationSeconds ~/ 60));
+
+    final ritualScore = (isMorningDone ? 10 : 0) + (isEveningDone ? 5 : 0);
+    final focusScore = ((todayFocusMinutes / 45.0).clamp(0.0, 1.0) * 15).round();
+    final raw = (taskRatio * 40).round() +
+        (habitRatio * 30).round() +
+        ritualScore +
+        focusScore;
+    final score = raw.clamp(0, 100);
+
+    final grade = score >= 80
+        ? 'OPTIMAL'
+        : score >= 55
+            ? 'STEADY'
+            : score >= 30
+                ? 'BUILDING'
+                : 'LOW';
+
+    return ReadinessReport(
+      overallScore: score,
+      statusGrade: grade,
     );
   }
 }

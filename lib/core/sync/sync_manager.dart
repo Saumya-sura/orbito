@@ -184,6 +184,7 @@ class SyncManager {
     listenTable('habit_completions');
     listenTable('tasks');
     listenTable('goals');
+    listenTable('folders');
     listenTable('notes');
     listenTable('morning_startups');
     listenTable('evening_shutdowns');
@@ -239,6 +240,9 @@ class SyncManager {
             break;
           case 'goals':
             if (delId != null) await _storage.deleteGoal(delId);
+            break;
+          case 'folders':
+            if (delId != null) await _storage.deleteFolder(delId);
             break;
           case 'notes':
             if (delId != null) await _storage.purgeNote(delId);
@@ -296,6 +300,12 @@ class SyncManager {
           final id = newRow['id']?.toString();
           if (id != null) {
             await _storage.saveGoal(id, _normalizeRow(newRow, dateFields: const ['target_date']));
+          }
+          break;
+        case 'folders':
+          final id = newRow['id']?.toString();
+          if (id != null) {
+            await _storage.saveFolder(id, newRow);
           }
           break;
         case 'notes':
@@ -511,6 +521,18 @@ class SyncManager {
       );
 
       pulled += await _pullIdTable(
+        table: 'folders',
+        fetch: () => fetchTable('folders'),
+        localAll: () => _storage.getAllFolders(),
+        saveLocal: _storage.saveFolder,
+        deleteLocal: _storage.deleteFolder,
+        timestampFields: const ['created_at'],
+        pendingKeys: pendingEntityKeys,
+        reconcileDeletes: reconcileDeletes,
+        warnings: warnings,
+      );
+
+      pulled += await _pullIdTable(
         table: 'notes',
         fetch: () => fetchTable('notes'),
         localAll: () => _storage.getAllNotes(),
@@ -621,20 +643,7 @@ class SyncManager {
             );
         break;
       default:
-        try {
-          await client.from(table).upsert(data);
-        } catch (e) {
-          if (table == 'focus_sessions' &&
-              data.containsKey('focus_quality') &&
-              (e.toString().contains('focus_quality') ||
-                  e.toString().contains('PGRST204'))) {
-            final fallback = Map<String, dynamic>.from(data)
-              ..remove('focus_quality');
-            await client.from(table).upsert(fallback);
-          } else {
-            rethrow;
-          }
-        }
+        await SupabaseService.upsertWithOptionalColumnFallback(client, table, data);
         break;
     }
   }
@@ -692,10 +701,13 @@ class SyncManager {
         final normalized = _normalizeRow(raw, dateFields: dateFields);
         final local = localById[id];
         if (shouldPreferRemote(local, normalized, timestampFields: timestampFields)) {
-          if (table == 'focus_sessions' &&
-              normalized['focus_quality'] == null &&
-              local?['focus_quality'] != null) {
-            normalized['focus_quality'] = local!['focus_quality'];
+          final optCols = SupabaseService.optionalColumnsByTable[table];
+          if (optCols != null && local != null) {
+            for (final col in optCols) {
+              if (normalized[col] == null && local[col] != null) {
+                normalized[col] = local[col];
+              }
+            }
           }
           await saveLocal(id, normalized);
           merged++;
@@ -876,10 +888,11 @@ class SyncManager {
       return switch (table) {
         'habits' => 0,
         'goals' => 1,
-        'tasks' => 2,
-        'notes' => 3,
-        'habit_completions' => 4,
-        _ => 5,
+        'folders' => 2,
+        'tasks' => 3,
+        'notes' => 4,
+        'habit_completions' => 5,
+        _ => 6,
       };
     }
     return table == 'habit_completions' ? 6 : 7;

@@ -10,12 +10,11 @@ import 'package:orbito/core/services/focus_session_controller.dart';
 import 'package:orbito/core/services/home_widget_service.dart';
 import 'package:orbito/core/storage/local_storage_service.dart';
 import 'package:orbito/core/sync/sync_manager.dart';
-import 'package:orbito/features/assistant/domain/services/jarvis_protocol_engine.dart';
+import 'package:orbito/core/theme/color_palette.dart';
 import 'package:orbito/features/assistant/domain/services/voice_briefing_generator.dart';
 import 'package:orbito/features/focus/domain/models/focus_session.dart';
 import 'package:orbito/features/focus/domain/services/focus_gamification_engine.dart';
 import 'package:orbito/features/habits/domain/models/habit.dart';
-import 'package:orbito/features/habits/domain/models/habit_completion.dart';
 import 'package:orbito/features/planner/domain/models/task_item.dart';
 import 'package:orbito/shared/models/common_enums.dart';
 
@@ -201,7 +200,7 @@ void main() {
     });
   });
 
-  group('J.A.R.V.I.S. & End-of-Day Focus Integration', () {
+  group('End-of-Day Focus Briefing Integration', () {
     final now = DateTime(2026, 12, 2, 20, 0);
     final sessions = [
       FocusSession(
@@ -221,81 +220,7 @@ void main() {
       ),
     ];
 
-    test('processCommand answers Focus query with Today, Week, Month stats', () {
-      final response = JarvisProtocolEngine.processCommand(
-        input: 'How much did I focus today, this week & month?',
-        userName: 'Saumya',
-        tasks: const [],
-        habits: const [],
-        completions: const [],
-        notes: const [],
-        streaks: const {},
-        isMorningDone: true,
-        isEveningDone: false,
-        focusSessions: sessions,
-        referenceTime: now,
-      );
-
-      expect(response.actionType, JarvisActionType.focusTelemetry);
-      expect(response.metadata['todayMinutes'], 45);
-      expect(response.metadata['weekMinutes'], 45);
-      expect(response.metadata['monthMinutes'], 45);
-      expect(response.spokenDialogue, contains('45 minutes'));
-    });
-
-    test('processCommand launches Focus Centre for Pomodoro or Custom Own', () {
-      final pomo = JarvisProtocolEngine.processCommand(
-        input: 'Jarvis start pomodoro',
-        userName: 'Saumya',
-        tasks: const [],
-        habits: const [],
-        completions: const [],
-        notes: const [],
-        streaks: const {},
-        isMorningDone: true,
-        isEveningDone: false,
-      );
-      expect(pomo.actionType, JarvisActionType.launchFocusCentre);
-      expect(pomo.metadata['mode'], 'pomodoro');
-
-      final own = JarvisProtocolEngine.processCommand(
-        input: 'Jarvis focus on my own',
-        userName: 'Saumya',
-        tasks: const [],
-        habits: const [],
-        completions: const [],
-        notes: const [],
-        streaks: const {},
-        isMorningDone: true,
-        isEveningDone: false,
-      );
-      expect(own.actionType, JarvisActionType.launchFocusCentre);
-      expect(own.metadata['mode'], 'customOwn');
-    });
-
-    test('Evening Debrief reports focused minutes, tags, and weekly/monthly totals', () {
-      final debrief = JarvisProtocolEngine.executeEveningDebriefAndStaging(
-        userName: 'Saumya',
-        todayTasks: [
-          TaskItem(
-            id: 't1',
-            title: 'Done Task',
-            plannedDate: '2026-12-02',
-            createdAt: now,
-          ),
-        ],
-        habits: const <Habit>[],
-        completions: const <HabitCompletion>[],
-        focusSessions: sessions,
-        referenceTime: now,
-      );
-
-      expect(debrief.focusMinutesToday, 45);
-      expect(debrief.focusMinutesWeek, 45);
-      expect(debrief.focusMinutesMonth, 45);
-      expect(debrief.earnedFocusTagsToday, contains('Pomodoro Striker'));
-      expect(debrief.spokenDebrief, contains('Deep focus ledger'));
-
+    test('Evening Debrief voice brief reports focused minutes and earned tags', () {
       final voiceBrief = VoiceBriefingGenerator.generateEveningDebrief(
         userName: 'Saumya',
         date: now,
@@ -540,9 +465,10 @@ void main() {
         await storage.clearAllUserData();
         sl.registerSingleton<LocalStorageService>(storage);
 
-        // Verify AppPreferencesController roundtrip
+        // Verify AppPreferencesController roundtrip (including Option 3..12 visual themes)
         final prefs = AppPreferencesController();
-        await prefs.setThemeMode(ThemeMode.dark);
+        await prefs.setThemeMode(ThemeMode.light);
+        await prefs.setVisualTheme(OrbitoVisualTheme.nordic);
         await prefs.setMorningStartupTime(const TimeOfDay(hour: 6, minute: 45));
         await prefs.setEveningShutdownTime(const TimeOfDay(hour: 22, minute: 15));
         await prefs.setFocusQuotas(dailyMinutes: 150, weeklyMinutes: 900);
@@ -553,7 +479,9 @@ void main() {
         );
 
         prefs.loadFromStorage();
-        expect(prefs.themeMode, ThemeMode.dark);
+        expect(prefs.themeMode, ThemeMode.light);
+        expect(prefs.visualTheme, OrbitoVisualTheme.nordic);
+        expect(prefs.toRemoteUserPreferencesMap('u1')['visual_theme'], 'nordic');
         expect(prefs.morningStartupTime, const TimeOfDay(hour: 6, minute: 45));
         expect(prefs.eveningShutdownTime, const TimeOfDay(hour: 22, minute: 15));
         expect(prefs.dailyFocusQuotaMinutes, 150);
@@ -651,88 +579,7 @@ void main() {
     });
   });
 
-  group('Production Isolation, Cold-Start Recovery & Jarvis Voice CRUD', () {
-    test('JarvisProtocolEngine handles Voice CRUD, Direct Timer, Undo & dynamic user name', () {
-      final todayTask = TaskItem(
-        id: 't_api',
-        title: 'Finish API Security Review',
-        plannedDate: '2026-12-01',
-        createdAt: DateTime(2026, 12, 1, 9, 0),
-      );
-
-      final createTask = JarvisProtocolEngine.processCommand(
-        input: 'add task Ship v1 release tomorrow 5pm high priority',
-        userName: 'Alex',
-        tasks: [todayTask],
-        habits: const [],
-        completions: const [],
-        notes: const [],
-        streaks: const {},
-        isMorningDone: true,
-        isEveningDone: false,
-      );
-      expect(createTask.actionType, JarvisActionType.createTask);
-      expect(createTask.spokenDialogue, contains('Alex'));
-      expect(createTask.spokenDialogue.contains('Saumya'), isFalse);
-
-      final completeTask = JarvisProtocolEngine.processCommand(
-        input: 'complete task API Security Review',
-        userName: 'Alex',
-        tasks: [todayTask],
-        habits: const [],
-        completions: const [],
-        notes: const [],
-        streaks: const {},
-        isMorningDone: true,
-        isEveningDone: false,
-      );
-      expect(completeTask.actionType, JarvisActionType.completeTask);
-      expect(completeTask.metadata['taskId'], 't_api');
-
-      final directFocus = JarvisProtocolEngine.processCommand(
-        input: 'start 30 minute pomodoro on database indexing',
-        userName: 'Alex',
-        tasks: const [],
-        habits: const [],
-        completions: const [],
-        notes: const [],
-        streaks: const {},
-        isMorningDone: true,
-        isEveningDone: false,
-      );
-      expect(directFocus.actionType, JarvisActionType.startFocusDirect);
-      expect(directFocus.metadata['mode'], 'pomodoro');
-      expect(directFocus.metadata['minutes'], 30);
-      expect(directFocus.metadata['taskTitle'], 'database indexing');
-
-      final quickNote = JarvisProtocolEngine.processCommand(
-        input: 'note down Always enable strict Postgres RLS policies',
-        userName: 'Alex',
-        tasks: const [],
-        habits: const [],
-        completions: const [],
-        notes: const [],
-        streaks: const {},
-        isMorningDone: true,
-        isEveningDone: false,
-      );
-      expect(quickNote.actionType, JarvisActionType.createQuickNote);
-      expect(quickNote.metadata['content'], contains('Postgres RLS'));
-
-      final undo = JarvisProtocolEngine.processCommand(
-        input: 'undo last action',
-        userName: 'Alex',
-        tasks: const [],
-        habits: const [],
-        completions: const [],
-        notes: const [],
-        streaks: const {},
-        isMorningDone: true,
-        isEveningDone: false,
-      );
-      expect(undo.actionType, JarvisActionType.undoLastAction);
-    });
-
+  group('Production Isolation & Cold-Start Recovery', () {
     test('Strict multi-account isolation clears Acc 1 data before Acc 2 and reconciles deletes', () async {
       final tempDir = Directory.systemTemp.createTempSync('orbito_iso_hive_');
       const channel = MethodChannel('plugins.flutter.io/path_provider');
@@ -931,7 +778,8 @@ void main() {
 
         final prefs = AppPreferencesController();
         await prefs.setDisplayName('Account One', notifyCloud: false);
-        await prefs.setThemeMode(ThemeMode.dark, notifyCloud: false);
+        await prefs.setThemeMode(ThemeMode.light, notifyCloud: false);
+        await prefs.setVisualTheme(OrbitoVisualTheme.solaris, notifyCloud: false);
         await prefs.setFocusQuotas(dailyMinutes: 240, weeklyMinutes: 1200, notifyCloud: false);
         await prefs.setRhymeConfiguration(
           style: FocusRhymeStyle.custom,
@@ -944,7 +792,8 @@ void main() {
 
         expect(prefs.displayName, 'Explorer');
         expect(prefs.hasCompletedOnboarding, isFalse);
-        expect(prefs.themeMode, ThemeMode.system);
+        expect(prefs.themeMode, ThemeMode.dark);
+        expect(prefs.visualTheme, OrbitoVisualTheme.spatial);
         expect(prefs.dailyFocusQuotaMinutes, 120);
         expect(prefs.weeklyFocusQuotaMinutes, 600);
         expect(prefs.rhymeStyle, FocusRhymeStyle.executive);

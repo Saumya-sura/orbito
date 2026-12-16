@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbito/features/assistant/domain/models/ghost_task.dart';
+import 'package:orbito/features/assistant/domain/services/assistant_intelligence_engine.dart';
 import 'package:orbito/features/assistant/domain/services/executive_dossier_service.dart';
-import 'package:orbito/features/assistant/domain/services/jarvis_protocol_engine.dart';
 import 'package:orbito/features/assistant/domain/services/next_best_action_engine.dart';
 import 'package:orbito/features/assistant/domain/services/smart_url_metadata_service.dart';
 import 'package:orbito/features/goals/domain/models/goal.dart';
@@ -287,181 +287,51 @@ void main() {
     });
   });
 
-  group('Jarvis Schedule & Life Telemetry Awareness Tests', () {
-    final tasks = [
-      TaskItem(
-        id: 'j-t1',
-        title: 'Design API Gateway',
-        plannedDate: '2026-11-28',
-        estimatedDurationMinutes: 60,
-        status: TaskStatus.notStarted,
-        priority: Priority.high,
-        isTopPriority: true,
-        createdAt: DateTime.now(),
-      ),
-      TaskItem(
-        id: 'j-t2',
-        title: 'Database indexing migration',
-        plannedDate: '2026-11-28',
-        estimatedDurationMinutes: 30,
-        status: TaskStatus.notStarted,
-        priority: Priority.urgent,
-        createdAt: DateTime.now(),
-      ),
-      TaskItem(
-        id: 'j-t3',
-        title: 'Team standup',
-        plannedDate: '2026-11-28',
-        estimatedDurationMinutes: 15,
-        status: TaskStatus.completed,
-        priority: Priority.medium,
-        createdAt: DateTime.now(),
-      ),
-    ];
-
-    final habits = [
-      Habit(
-        id: 'h-meditation',
-        title: 'Morning Meditation',
-        startDate: DateTime.now(),
-        createdAt: DateTime.now(),
-      ),
-      Habit(
-        id: 'h-reading',
-        title: 'Technical Reading',
-        startDate: DateTime.now(),
-        createdAt: DateTime.now(),
-      ),
-    ];
-
-    final completions = [
-      HabitCompletion(
-        id: 'c1',
-        habitId: 'h-meditation',
-        completionDate: '2026-11-28',
-        completedAt: DateTime.now(),
-      ),
-    ];
-
-    final goals = [
-      Goal(
-        id: 'g-weekly-1',
-        title: 'Ship Mobile Beta',
-        timeframe: GoalTimeframe.weekly,
-        targetDate: DateTime(2026, 11, 30),
-        progressPercentage: 65,
-        milestones: [
-          GoalMilestone(id: 'm-w1', goalId: 'g-weekly-1', title: 'Internal testing passes', isCompleted: true),
-          GoalMilestone(id: 'm-w2', goalId: 'g-weekly-1', title: 'Submit TestFlight build', isCompleted: false),
+  group('Readiness Telemetry Index Tests', () {
+    test('computeReadinessIndex computes weighted readiness score and status grade', () {
+      final now = DateTime.now();
+      final todayIso =
+          '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+      final report = AssistantIntelligenceEngine.computeReadinessIndex(
+        userName: 'Saumya',
+        todayTasks: [
+          TaskItem(
+            id: 'r-t1',
+            title: 'Done Task',
+            plannedDate: todayIso,
+            status: TaskStatus.completed,
+            createdAt: now,
+          ),
+          TaskItem(
+            id: 'r-t2',
+            title: 'Open Task',
+            plannedDate: todayIso,
+            status: TaskStatus.notStarted,
+            createdAt: now,
+          ),
         ],
-        createdAt: DateTime.now(),
-        updatedAt: DateTime.now(),
-      ),
-      Goal(
-        id: 'g-monthly-1',
-        title: 'Reach 1,000 Active Users',
-        timeframe: GoalTimeframe.monthly,
-        targetDate: DateTime(2026, 12, 31),
-        progressPercentage: 40,
-        milestones: [
-          GoalMilestone(id: 'm-m1', goalId: 'g-monthly-1', title: 'Launch marketing sprint', isCompleted: false),
+        scheduledHabits: [
+          Habit(
+            id: 'r-h1',
+            title: 'Meditation',
+            startDate: now,
+            createdAt: now,
+          ),
         ],
-        createdAt: DateTime.now(),
-        updatedAt: DateTime.now(),
-      ),
-    ];
-
-    test('queryRemainingWork details pending tasks and unlogged habits', () {
-      final summary = JarvisProtocolEngine.queryRemainingWork(
-        userName: 'Saumya',
-        tasks: tasks,
-        habits: habits,
-        completions: completions,
-      );
-
-      expect(summary, contains('2 pending tasks totaling 1.5 hours'));
-      expect(summary, contains('Design API Gateway'));
-      expect(summary, contains('Database indexing migration'));
-      expect(summary, contains('1 habits remain unlogged: Technical Reading'));
-    });
-
-    test('queryGoalsStatus reports weekly and monthly goal milestones', () {
-      final report = JarvisProtocolEngine.queryGoalsStatus(
-        userName: 'Saumya',
-        allGoals: goals,
-      );
-
-      expect(report, contains('Ship Mobile Beta (65% progress, next milestone: "Submit TestFlight build")'));
-      expect(report, contains('Reach 1,000 Active Users targeted for Dec 31 at 40% completion'));
-    });
-
-    test('predictDayCompletionTime accurately projects finishing timestamp', () {
-      final now = DateTime(2026, 11, 28, 14, 0); // 2:00 PM
-      final prediction = JarvisProtocolEngine.predictDayCompletionTime(
-        userName: 'Saumya',
-        tasks: tasks,
-        referenceTime: now,
-      );
-
-      // Remaining tasks: 60m + 30m = 90m (1.5 hrs). From 14:00 -> 15:30 (3:30 PM).
-      expect(prediction, contains('1.5 hours of remaining work'));
-      expect(prediction, contains('3:30 PM'));
-    });
-
-    test('processCommand dispatches remaining schedule question', () {
-      final res = JarvisProtocolEngine.processCommand(
-        input: 'What am I remaining with today?',
-        userName: 'Saumya',
-        tasks: tasks,
-        habits: habits,
-        completions: completions,
-        notes: [],
-        goals: goals,
-        streaks: {},
+        todayCompletions: [
+          HabitCompletion(
+            id: 'r-c1',
+            habitId: 'r-h1',
+            completionDate: todayIso,
+            completedAt: now,
+          ),
+        ],
         isMorningDone: true,
         isEveningDone: false,
       );
 
-      expect(res.actionType, equals(JarvisActionType.remainingSchedule));
-      expect(res.spokenDialogue, contains('remaining flight path for today'));
-      expect(res.spokenDialogue, contains('Design API Gateway'));
-    });
-
-    test('processCommand dispatches goal status query', () {
-      final res = JarvisProtocolEngine.processCommand(
-        input: 'What are my weekly goals?',
-        userName: 'Saumya',
-        tasks: tasks,
-        habits: habits,
-        completions: completions,
-        notes: [],
-        goals: goals,
-        streaks: {},
-        isMorningDone: true,
-        isEveningDone: false,
-      );
-
-      expect(res.actionType, equals(JarvisActionType.goalsStatus));
-      expect(res.spokenDialogue, contains('Ship Mobile Beta'));
-    });
-
-    test('processCommand dispatches day completion time prediction query', () {
-      final res = JarvisProtocolEngine.processCommand(
-        input: 'Can I finish on time today?',
-        userName: 'Saumya',
-        tasks: tasks,
-        habits: habits,
-        completions: completions,
-        notes: [],
-        goals: goals,
-        streaks: {},
-        isMorningDone: true,
-        isEveningDone: false,
-        referenceTime: DateTime(2026, 11, 28, 14, 0),
-      );
-
-      expect(res.actionType, equals(JarvisActionType.timePrediction));
-      expect(res.spokenDialogue, contains('hours of remaining work'));
+      expect(report.overallScore, equals(60));
+      expect(report.statusGrade, equals('STEADY'));
     });
   });
 }

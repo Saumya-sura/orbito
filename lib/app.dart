@@ -137,8 +137,8 @@ class _OrbitoAppState extends State<OrbitoApp> with WidgetsBindingObserver {
         return MaterialApp.router(
           title: 'Orbito',
           debugShowCheckedModeBanner: false,
-          theme: CalmTheme.lightTheme,
-          darkTheme: CalmTheme.darkTheme,
+          theme: CalmTheme.lightThemeFor(prefs.visualTheme),
+          darkTheme: CalmTheme.darkThemeFor(prefs.visualTheme),
           themeMode: prefs.themeMode,
           routerConfig: appRouter,
         );

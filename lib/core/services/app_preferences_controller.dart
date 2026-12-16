@@ -2,10 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:orbito/core/di/service_locator.dart';
 import 'package:orbito/core/services/os_reminder_service.dart';
 import 'package:orbito/core/storage/local_storage_service.dart';
+import 'package:orbito/core/theme/color_palette.dart';
 
 /// Focus completion rhyme & audio alert style options
 enum FocusRhymeStyle {
-  executive('Executive Rhyme + Chime', 'J.A.R.V.I.S. tactical completion rhyme with bell'),
+  executive('Executive Rhyme + Chime', 'Executive tactical completion rhyme with bell'),
   poetic('Poetic Mantra + Chime', 'Soothing lyrical mindfulness verse with bell'),
   zenChimeOnly('Zen Chime Only', 'Pure looping harmonic bells without spoken voice'),
   custom('Custom Mantra Rhyme', 'Your personal completion verse spoken on loop');
@@ -30,7 +31,8 @@ class AppPreferencesController extends ChangeNotifier {
 
   String _displayName = 'Explorer';
   bool _hasCompletedOnboarding = false;
-  ThemeMode _themeMode = ThemeMode.system;
+  ThemeMode _themeMode = ThemeMode.dark;
+  OrbitoVisualTheme _visualTheme = OrbitoVisualTheme.spatial;
   TimeOfDay _morningStartupTime = const TimeOfDay(hour: 7, minute: 30);
   TimeOfDay _eveningShutdownTime = const TimeOfDay(hour: 21, minute: 30);
 
@@ -41,8 +43,10 @@ class AppPreferencesController extends ChangeNotifier {
   String _customFocusRhyme = '';
   bool _autoStartBreakOnDismiss = false;
   bool _enableNotifications = true;
-  double _jarvisVoicePitch = 1.0;
-  double _jarvisVoiceSpeed = 0.5;
+  double _weekdayCapacityHours = 5.0;
+  double _weekendCapacityHours = 2.5;
+  bool _weekendRechargeMode = true;
+  String _syncConflictStrategy = 'last_write_wins';
 
   /// Optional cloud push hook wired by service locator / SyncManager
   VoidCallback? onCloudPreferencesChanged;
@@ -56,6 +60,7 @@ class AppPreferencesController extends ChangeNotifier {
 
   bool get hasCompletedOnboarding => _hasCompletedOnboarding;
   ThemeMode get themeMode => _themeMode;
+  OrbitoVisualTheme get visualTheme => _visualTheme;
   TimeOfDay get morningStartupTime => _morningStartupTime;
   TimeOfDay get eveningShutdownTime => _eveningShutdownTime;
   int get dailyFocusQuotaMinutes => _dailyFocusQuotaMinutes;
@@ -64,8 +69,18 @@ class AppPreferencesController extends ChangeNotifier {
   String get customFocusRhyme => _customFocusRhyme;
   bool get autoStartBreakOnDismiss => _autoStartBreakOnDismiss;
   bool get enableNotifications => _enableNotifications;
-  double get jarvisVoicePitch => _jarvisVoicePitch;
-  double get jarvisVoiceSpeed => _jarvisVoiceSpeed;
+  double get weekdayCapacityHours => _weekdayCapacityHours;
+  double get weekendCapacityHours => _weekendCapacityHours;
+  bool get weekendRechargeMode => _weekendRechargeMode;
+  String get syncConflictStrategy => _syncConflictStrategy;
+
+  /// Effective sustainable daily capacity hours accounting for Mon-Fri Focus vs Sat-Sun Recharge profile.
+  double effectiveDailyCapacityHours([DateTime? now]) {
+    if (!_weekendRechargeMode) return _weekdayCapacityHours;
+    final dt = now ?? DateTime.now();
+    final isWeekend = dt.weekday == DateTime.saturday || dt.weekday == DateTime.sunday;
+    return isWeekend ? _weekendCapacityHours : _weekdayCapacityHours;
+  }
 
   LocalStorageService? get _storage =>
       sl.isRegistered<LocalStorageService>() ? sl<LocalStorageService>() : null;
@@ -78,8 +93,12 @@ class AppPreferencesController extends ChangeNotifier {
     _displayName = (rawName == null || rawName.trim().isEmpty) ? 'Explorer' : rawName.trim();
     _hasCompletedOnboarding = s.getPreference('onboarding_completed', defaultValue: false) == true;
 
-    final rawTheme = s.getPreference('theme_mode', defaultValue: 'system')?.toString();
+    final rawTheme = s.getPreference('theme_mode', defaultValue: 'dark')?.toString();
     _themeMode = _parseThemeMode(rawTheme);
+
+    final rawVisual = s.getPreference('visual_theme', defaultValue: 'spatial')?.toString();
+    _visualTheme = OrbitoVisualTheme.fromString(rawVisual);
+    CalmColors.setActiveTheme(_visualTheme);
 
     final rawMorning = s.getPreference('morning_startup_time', defaultValue: '07:30')?.toString();
     _morningStartupTime = _parseTimeOfDay(rawMorning, const TimeOfDay(hour: 7, minute: 30));
@@ -99,12 +118,17 @@ class AppPreferencesController extends ChangeNotifier {
         s.getPreference('auto_start_break_after_alarm', defaultValue: false) == true;
     _enableNotifications =
         s.getPreference('enable_notifications', defaultValue: true) != false;
-    _jarvisVoicePitch =
-        ((s.getPreference('jarvis_voice_pitch', defaultValue: 1.0) as num?)?.toDouble() ?? 1.0)
-            .clamp(0.6, 1.4);
-    _jarvisVoiceSpeed =
-        ((s.getPreference('jarvis_voice_speed', defaultValue: 0.5) as num?)?.toDouble() ?? 0.5)
-            .clamp(0.3, 0.85);
+    _weekdayCapacityHours =
+        ((s.getPreference('weekday_capacity_hours', defaultValue: 5.0) as num?)?.toDouble() ?? 5.0)
+            .clamp(1.0, 12.0);
+    _weekendCapacityHours =
+        ((s.getPreference('weekend_capacity_hours', defaultValue: 2.5) as num?)?.toDouble() ?? 2.5)
+            .clamp(0.5, 10.0);
+    _weekendRechargeMode =
+        s.getPreference('weekend_recharge_mode', defaultValue: true) != false;
+    _syncConflictStrategy =
+        s.getPreference('sync_conflict_strategy', defaultValue: 'last_write_wins')?.toString() ??
+            'last_write_wins';
 
     OsReminderService.syncDailyRitualReminders(
       morning: _morningStartupTime,
@@ -133,7 +157,9 @@ class AppPreferencesController extends ChangeNotifier {
   Future<void> resetProfileForSignOut() async {
     _displayName = 'Explorer';
     _hasCompletedOnboarding = false;
-    _themeMode = ThemeMode.system;
+    _themeMode = ThemeMode.dark;
+    _visualTheme = OrbitoVisualTheme.spatial;
+    CalmColors.setActiveTheme(_visualTheme);
     _morningStartupTime = const TimeOfDay(hour: 7, minute: 30);
     _eveningShutdownTime = const TimeOfDay(hour: 21, minute: 30);
     _dailyFocusQuotaMinutes = 120;
@@ -142,13 +168,16 @@ class AppPreferencesController extends ChangeNotifier {
     _customFocusRhyme = '';
     _autoStartBreakOnDismiss = false;
     _enableNotifications = true;
-    _jarvisVoicePitch = 1.0;
-    _jarvisVoiceSpeed = 0.5;
+    _weekdayCapacityHours = 5.0;
+    _weekendCapacityHours = 2.5;
+    _weekendRechargeMode = true;
+    _syncConflictStrategy = 'last_write_wins';
 
     await Future.wait([
       _storage?.removePreference('display_name') ?? Future.value(),
       _storage?.removePreference('onboarding_completed') ?? Future.value(),
       _storage?.removePreference('theme_mode') ?? Future.value(),
+      _storage?.removePreference('visual_theme') ?? Future.value(),
       _storage?.removePreference('morning_startup_time') ?? Future.value(),
       _storage?.removePreference('evening_shutdown_time') ?? Future.value(),
       _storage?.removePreference('daily_focus_quota_mins') ?? Future.value(),
@@ -157,8 +186,6 @@ class AppPreferencesController extends ChangeNotifier {
       _storage?.removePreference('custom_focus_rhyme') ?? Future.value(),
       _storage?.removePreference('auto_start_break_after_alarm') ?? Future.value(),
       _storage?.removePreference('enable_notifications') ?? Future.value(),
-      _storage?.removePreference('jarvis_voice_pitch') ?? Future.value(),
-      _storage?.removePreference('jarvis_voice_speed') ?? Future.value(),
     ]);
 
     OsReminderService.syncDailyRitualReminders(
@@ -171,8 +198,26 @@ class AppPreferencesController extends ChangeNotifier {
 
   Future<void> setThemeMode(ThemeMode mode, {bool notifyCloud = true}) async {
     _themeMode = mode;
-    await _storage?.setPreference('theme_mode', _themeKey(mode));
     notifyListeners();
+    await _storage?.setPreference('theme_mode', _themeKey(mode));
+    if (notifyCloud) onCloudPreferencesChanged?.call();
+  }
+
+  Future<void> setVisualTheme(
+    OrbitoVisualTheme theme, {
+    bool notifyCloud = true,
+    bool applyRecommendedBrightness = false,
+  }) async {
+    _visualTheme = theme;
+    CalmColors.setActiveTheme(theme);
+    if (applyRecommendedBrightness) {
+      _themeMode = theme.darkDefault ? ThemeMode.dark : ThemeMode.light;
+    }
+    notifyListeners();
+    await _storage?.setPreference('visual_theme', theme.name);
+    if (applyRecommendedBrightness) {
+      await _storage?.setPreference('theme_mode', _themeKey(_themeMode));
+    }
     if (notifyCloud) onCloudPreferencesChanged?.call();
   }
 
@@ -241,27 +286,42 @@ class AppPreferencesController extends ChangeNotifier {
     if (notifyCloud) onCloudPreferencesChanged?.call();
   }
 
-  /// Persists J.A.R.V.I.S. vocal pitch & pacing modulation preferences
-  Future<void> setJarvisVoiceModulation({
-    double? pitch,
-    double? speed,
+  Future<void> setDayProfileConfiguration({
+    double? weekdayHours,
+    double? weekendHours,
+    bool? weekendRechargeMode,
   }) async {
-    if (pitch != null) {
-      _jarvisVoicePitch = pitch.clamp(0.6, 1.4);
-      await _storage?.setPreference('jarvis_voice_pitch', _jarvisVoicePitch);
+    if (weekdayHours != null) {
+      _weekdayCapacityHours = weekdayHours.clamp(1.0, 12.0);
+      await _storage?.setPreference('weekday_capacity_hours', _weekdayCapacityHours);
     }
-    if (speed != null) {
-      _jarvisVoiceSpeed = speed.clamp(0.3, 0.85);
-      await _storage?.setPreference('jarvis_voice_speed', _jarvisVoiceSpeed);
+    if (weekendHours != null) {
+      _weekendCapacityHours = weekendHours.clamp(0.5, 10.0);
+      await _storage?.setPreference('weekend_capacity_hours', _weekendCapacityHours);
+    }
+    if (weekendRechargeMode != null) {
+      _weekendRechargeMode = weekendRechargeMode;
+      await _storage?.setPreference('weekend_recharge_mode', _weekendRechargeMode);
     }
     notifyListeners();
   }
 
-  /// Applies cloud-pulled user preferences without re-triggering an upload loop
+  Future<void> setSyncConflictStrategy(String strategy) async {
+    _syncConflictStrategy = strategy == 'keep_local' ? 'keep_local' : 'last_write_wins';
+    await _storage?.setPreference('sync_conflict_strategy', _syncConflictStrategy);
+    notifyListeners();
+  }
+
+  /// Applies cloud-pulled user preferences without re-triggering an upload loop.
   Future<void> applyRemotePreferences(Map<String, dynamic> row) async {
     if (row['theme_mode'] != null) {
       _themeMode = _parseThemeMode(row['theme_mode'].toString());
       await _storage?.setPreference('theme_mode', _themeKey(_themeMode));
+    }
+    if (row['visual_theme'] != null) {
+      _visualTheme = OrbitoVisualTheme.fromString(row['visual_theme'].toString());
+      CalmColors.setActiveTheme(_visualTheme);
+      await _storage?.setPreference('visual_theme', _visualTheme.name);
     }
     if (row['preferred_startup_time'] != null) {
       _morningStartupTime = _parseTimeOfDay(
@@ -316,6 +376,7 @@ class AppPreferencesController extends ChangeNotifier {
       'preferred_startup_time': _formatHHmm(_morningStartupTime),
       'preferred_shutdown_time': _formatHHmm(_eveningShutdownTime),
       'theme_mode': _themeKey(_themeMode),
+      'visual_theme': _visualTheme.name,
       'daily_focus_quota_mins': _dailyFocusQuotaMinutes,
       'weekly_focus_quota_mins': _weeklyFocusQuotaMinutes,
       'focus_rhyme_style': _rhymeStyle.name,
@@ -356,10 +417,11 @@ class AppPreferencesController extends ChangeNotifier {
     switch (raw) {
       case 'light':
         return ThemeMode.light;
-      case 'dark':
-        return ThemeMode.dark;
-      default:
+      case 'system':
         return ThemeMode.system;
+      case 'dark':
+      default:
+        return ThemeMode.dark;
     }
   }
 }

@@ -3,172 +3,255 @@ import 'package:google_fonts/google_fonts.dart';
 import 'color_palette.dart';
 
 class CalmTheme {
-  static ThemeData get lightTheme {
-    final textTheme = GoogleFonts.plusJakartaSansTextTheme(ThemeData.light().textTheme).apply(
-      bodyColor: CalmColors.lightTextMain,
-      displayColor: CalmColors.lightTextMain,
+  static ThemeData get lightTheme => lightThemeFor(OrbitoThemePalettes.activeTheme);
+  static ThemeData get darkTheme => darkThemeFor(OrbitoThemePalettes.activeTheme);
+
+  static ThemeData lightThemeFor(OrbitoVisualTheme visualTheme) {
+    final preset = OrbitoThemePalettes.forTheme(visualTheme);
+    final p = preset.light;
+    final baseTheme = ThemeData.light(useMaterial3: true).textTheme;
+    final fontTheme = GoogleFonts.config.allowRuntimeFetching
+        ? GoogleFonts.plusJakartaSansTextTheme(baseTheme)
+        : baseTheme;
+    final textTheme = fontTheme.apply(
+      bodyColor: p.textMain,
+      displayColor: p.textMain,
     );
 
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
-      scaffoldBackgroundColor: CalmColors.lightBg,
-      colorScheme: const ColorScheme.light(
-        primary: CalmColors.lightPrimary,
-        onPrimary: Colors.white,
-        primaryContainer: CalmColors.lightPrimaryTint,
-        onPrimaryContainer: CalmColors.lightPrimary,
-        secondary: CalmColors.lightSecondary,
-        surface: CalmColors.lightSurface,
-        onSurface: CalmColors.lightTextMain,
-        outline: CalmColors.lightBorder,
-        outlineVariant: CalmColors.lightSurfaceInset,
+      scaffoldBackgroundColor: p.bg,
+      extensions: [
+        OrbitoThemeSpec(visualTheme: visualTheme, palette: p, isDark: false),
+      ],
+      colorScheme: ColorScheme.light(
+        primary: p.primary,
+        onPrimary: p.onPrimary,
+        primaryContainer: p.primaryTint,
+        onPrimaryContainer: p.primary,
+        secondary: p.secondary,
+        surface: p.surface,
+        onSurface: p.textMain,
+        outline: p.border,
+        outlineVariant: p.surfaceInset,
         error: CalmColors.error,
       ),
       cardTheme: CardThemeData(
-        color: CalmColors.lightSurface,
+        color: p.surface,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: const BorderSide(color: CalmColors.lightBorder, width: 1),
+          borderRadius: BorderRadius.circular(p.cardRadius),
+          side: BorderSide(color: p.border, width: 1),
         ),
         margin: EdgeInsets.zero,
       ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: CalmColors.lightBg,
+      appBarTheme: AppBarTheme(
+        backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         centerTitle: false,
-        iconTheme: IconThemeData(color: CalmColors.lightTextMain),
+        iconTheme: IconThemeData(color: p.textMain),
         titleTextStyle: TextStyle(
-          color: CalmColors.lightTextMain,
+          color: p.textMain,
           fontSize: 20,
-          fontWeight: FontWeight.w600,
-          letterSpacing: -0.3,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.4,
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: p.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(color: p.border, width: 1),
+        ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: p.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: CalmColors.lightSurface,
+        backgroundColor: p.surface,
         elevation: 0,
-        indicatorColor: CalmColors.lightPrimaryTint,
+        indicatorColor: p.primaryTint,
         iconTheme: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
-            return const IconThemeData(color: CalmColors.lightPrimary);
+            return IconThemeData(color: p.primary);
           }
-          return const IconThemeData(color: CalmColors.lightTextMuted);
+          return IconThemeData(color: p.textMuted);
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
-            return const TextStyle(
-              color: CalmColors.lightPrimary,
+            return TextStyle(
+              color: p.primary,
               fontSize: 12,
               fontWeight: FontWeight.w600,
             );
           }
-          return const TextStyle(
-            color: CalmColors.lightTextMuted,
+          return TextStyle(
+            color: p.textMuted,
             fontSize: 12,
             fontWeight: FontWeight.w500,
           );
         }),
       ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: p.surfaceInset,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: p.border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: p.border),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: p.primary, width: 1.5),
+        ),
+      ),
       textTheme: textTheme,
       sliderTheme: SliderThemeData(
-        activeTrackColor: CalmColors.lightPrimary,
-        inactiveTrackColor: CalmColors.lightBorder,
-        thumbColor: CalmColors.lightPrimary,
-        overlayColor: CalmColors.lightPrimary.withValues(alpha: 0.14),
+        activeTrackColor: p.primary,
+        inactiveTrackColor: p.border,
+        thumbColor: p.primary,
+        overlayColor: p.primary.withValues(alpha: 0.14),
         trackHeight: 4,
         tickMarkShape: SliderTickMarkShape.noTickMark,
       ),
-      dividerTheme: const DividerThemeData(
-        color: CalmColors.lightBorder,
+      dividerTheme: DividerThemeData(
+        color: p.border,
         thickness: 1,
         space: 1,
       ),
     );
   }
 
-  static ThemeData get darkTheme {
-    final textTheme = GoogleFonts.plusJakartaSansTextTheme(ThemeData.dark().textTheme).apply(
-      bodyColor: CalmColors.darkTextMain,
-      displayColor: CalmColors.darkTextMain,
+  static ThemeData darkThemeFor(OrbitoVisualTheme visualTheme) {
+    final preset = OrbitoThemePalettes.forTheme(visualTheme);
+    final p = preset.dark;
+    final baseTheme = ThemeData.dark(useMaterial3: true).textTheme;
+    final fontTheme = GoogleFonts.config.allowRuntimeFetching
+        ? GoogleFonts.plusJakartaSansTextTheme(baseTheme)
+        : baseTheme;
+    final textTheme = fontTheme.apply(
+      bodyColor: p.textMain,
+      displayColor: p.textMain,
     );
 
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
-      scaffoldBackgroundColor: CalmColors.darkBg,
-      colorScheme: const ColorScheme.dark(
-        primary: CalmColors.darkPrimary,
-        onPrimary: Colors.black,
-        primaryContainer: CalmColors.darkPrimaryTint,
-        onPrimaryContainer: CalmColors.darkPrimary,
-        secondary: CalmColors.darkSecondary,
-        surface: CalmColors.darkSurface,
-        onSurface: CalmColors.darkTextMain,
-        outline: CalmColors.darkBorder,
-        outlineVariant: CalmColors.darkSurfaceInset,
+      scaffoldBackgroundColor: p.bg,
+      extensions: [
+        OrbitoThemeSpec(visualTheme: visualTheme, palette: p, isDark: true),
+      ],
+      colorScheme: ColorScheme.dark(
+        primary: p.primary,
+        onPrimary: p.onPrimary,
+        primaryContainer: p.primaryTint,
+        onPrimaryContainer: p.primary,
+        secondary: p.secondary,
+        surface: p.surface,
+        onSurface: p.textMain,
+        outline: p.border,
+        outlineVariant: p.surfaceInset,
         error: CalmColors.error,
       ),
       cardTheme: CardThemeData(
-        color: CalmColors.darkSurface,
+        color: p.surface,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: const BorderSide(color: CalmColors.darkBorder, width: 1),
+          borderRadius: BorderRadius.circular(p.cardRadius),
+          side: BorderSide(color: p.border, width: 1),
         ),
         margin: EdgeInsets.zero,
       ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: CalmColors.darkBg,
+      appBarTheme: AppBarTheme(
+        backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         centerTitle: false,
-        iconTheme: IconThemeData(color: CalmColors.darkTextMain),
+        iconTheme: IconThemeData(color: p.textMain),
         titleTextStyle: TextStyle(
-          color: CalmColors.darkTextMain,
+          color: p.textMain,
           fontSize: 20,
-          fontWeight: FontWeight.w600,
-          letterSpacing: -0.3,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.4,
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: p.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(color: p.border, width: 1),
+        ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: p.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: CalmColors.darkSurface,
+        backgroundColor: p.surface,
         elevation: 0,
-        indicatorColor: CalmColors.darkPrimaryTint,
+        indicatorColor: p.primaryTint,
         iconTheme: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
-            return const IconThemeData(color: CalmColors.darkPrimary);
+            return IconThemeData(color: p.primary);
           }
-          return const IconThemeData(color: CalmColors.darkTextMuted);
+          return IconThemeData(color: p.textMuted);
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
-            return const TextStyle(
-              color: CalmColors.darkPrimary,
+            return TextStyle(
+              color: p.primary,
               fontSize: 12,
               fontWeight: FontWeight.w600,
             );
           }
-          return const TextStyle(
-            color: CalmColors.darkTextMuted,
+          return TextStyle(
+            color: p.textMuted,
             fontSize: 12,
             fontWeight: FontWeight.w500,
           );
         }),
       ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: p.surfaceInset,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: p.border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: p.border),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: p.primary, width: 1.5),
+        ),
+      ),
       textTheme: textTheme,
       sliderTheme: SliderThemeData(
-        activeTrackColor: CalmColors.darkPrimary,
-        inactiveTrackColor: const Color(0xFF333D35),
-        thumbColor: CalmColors.darkPrimary,
-        overlayColor: CalmColors.darkPrimary.withValues(alpha: 0.16),
+        activeTrackColor: p.primary,
+        inactiveTrackColor: p.border,
+        thumbColor: p.primary,
+        overlayColor: p.primary.withValues(alpha: 0.16),
         trackHeight: 4,
         tickMarkShape: SliderTickMarkShape.noTickMark,
       ),
-      dividerTheme: const DividerThemeData(
-        color: CalmColors.darkBorder,
+      dividerTheme: DividerThemeData(
+        color: p.border,
         thickness: 1,
         space: 1,
       ),

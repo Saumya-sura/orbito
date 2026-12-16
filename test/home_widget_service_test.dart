@@ -127,16 +127,6 @@ void main() {
       );
     });
 
-    test('updateJarvisDockWidget saves dock status and headline cleanly', () async {
-      await expectLater(
-        HomeWidgetService.updateJarvisDockWidget(
-          status: 'JARVIS • HUD',
-          headline: 'Next: Core Engine Refactor',
-        ),
-        completes,
-      );
-    });
-
     test('updateConsistencyWidget calculates and saves 7-day indicators', () async {
       await expectLater(
         HomeWidgetService.updateConsistencyWidget(
@@ -172,9 +162,9 @@ void main() {
       );
     });
 
-    test('resolveWidgetRoute maps all 10 Android widget deep links accurately', () {
+    test('resolveWidgetRoute maps all Android widget deep links accurately', () {
       expect(HomeWidgetService.resolveWidgetRoute(Uri.parse('orbito://capture')), '/?action=capture');
-      expect(HomeWidgetService.resolveWidgetRoute(Uri.parse('orbito://jarvis')), '/?action=jarvis');
+      expect(HomeWidgetService.resolveWidgetRoute(Uri.parse('orbito://capture?mic=true')), '/?action=voice_capture');
       expect(HomeWidgetService.resolveWidgetRoute(Uri.parse('orbito://action/voice')), '/');
       expect(HomeWidgetService.resolveWidgetRoute(Uri.parse('orbito://goals')), '/planner?tab=goals');
       expect(HomeWidgetService.resolveWidgetRoute(Uri.parse('orbito://action/read_later')), '/notes');
@@ -433,6 +423,44 @@ void main() {
           tempDir.deleteSync(recursive: true);
         } catch (_) {}
       }
+    });
+
+    test('requestPinAndroidWidget uses safe native channel and handles failures', () async {
+      const linksChannel = MethodChannel('com.example.orbito/widget_links');
+      String? invokedProvider;
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(linksChannel, (call) async {
+        if (call.method == 'requestPinWidgetSafe') {
+          invokedProvider = (call.arguments as Map)['providerName']?.toString();
+          return invokedProvider == HomeWidgetService.focusWidgetProvider;
+        }
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(linksChannel, null);
+      });
+
+      final pinned = await HomeWidgetService.requestPinAndroidWidget(
+        HomeWidgetService.focusWidgetProvider,
+      );
+      expect(pinned, isTrue);
+      expect(invokedProvider, HomeWidgetService.focusWidgetProvider);
+
+      final rejected = await HomeWidgetService.requestPinAndroidWidget(
+        HomeWidgetService.habitWidgetProvider,
+      );
+      expect(rejected, isFalse);
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(linksChannel, (call) async {
+        throw PlatformException(code: 'PIN_ERROR', message: 'MIUI denied');
+      });
+      final crashedSafe = await HomeWidgetService.requestPinAndroidWidget(
+        HomeWidgetService.tasksWidgetProvider,
+      );
+      expect(crashedSafe, isFalse);
     });
   });
 }

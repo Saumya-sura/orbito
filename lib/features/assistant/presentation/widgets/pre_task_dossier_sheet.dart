@@ -4,7 +4,7 @@ import 'package:orbito/features/assistant/domain/services/executive_dossier_serv
 import 'package:orbito/features/planner/domain/models/task_item.dart';
 import 'package:orbito/features/knowledge_base/domain/models/note.dart';
 import 'package:orbito/features/goals/domain/models/goal.dart';
-import 'jarvis_focus_sprint_dialog.dart';
+import 'focus_sprint_dialog.dart';
 
 class PreTaskDossierSheet extends StatelessWidget {
   final TaskItem task;
@@ -62,13 +62,13 @@ class PreTaskDossierSheet extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF8EAA97).withValues(alpha: 0.15),
+                  color: context.orbitoTheme.palette.primaryTint,
                   borderRadius: BorderRadius.circular(6),
                 ),
-                child: const Text(
+                child: Text(
                   'EXECUTIVE DOSSIER',
                   style: TextStyle(
-                    color: Color(0xFF8EAA97),
+                    color: context.orbitoTheme.palette.primary,
                     fontSize: 10,
                     fontWeight: FontWeight.bold,
                     letterSpacing: 1.1,
@@ -97,15 +97,15 @@ class PreTaskDossierSheet extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF19201C) : const Color(0xFFF3F5F3),
+              color: context.orbitoTheme.palette.surfaceInset,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: isDark ? const Color(0xFF28382D) : const Color(0xFFE1E5E1),
+                color: context.orbitoTheme.palette.border,
               ),
             ),
             child: Row(
               children: [
-                const Icon(Icons.volume_up_outlined, size: 18, color: Color(0xFF8EAA97)),
+                Icon(Icons.volume_up_outlined, size: 18, color: context.orbitoTheme.palette.primary),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -172,7 +172,7 @@ class PreTaskDossierSheet extends StatelessWidget {
                 showDialog(
                   context: context,
                   barrierDismissible: false,
-                  builder: (ctx) => JarvisFocusSprintDialog(
+                  builder: (ctx) => FocusSprintDialog(
                     taskTitle: task.title,
                     sprintMinutes: task.estimatedDurationMinutes > 0 ? task.estimatedDurationMinutes : 45,
                   ),
@@ -224,7 +224,7 @@ class PreTaskDossierSheet extends StatelessWidget {
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 0.4,
-                    color: isDark ? const Color(0xFF8EAA97) : const Color(0xFF3D5A45),
+                    color: context.orbitoTheme.palette.primary,
                   ),
                 ),
                 const SizedBox(height: 3),

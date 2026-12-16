@@ -5,11 +5,14 @@ import '../../core/di/service_locator.dart';
 import '../../core/storage/local_storage_service.dart';
 import '../../core/theme/color_palette.dart';
 import '../../features/assistant/data/repositories/assistant_repository.dart';
+import '../../features/goals/data/repositories/goal_repository.dart';
+import '../../features/goals/domain/models/goal.dart';
 import '../../features/knowledge_base/data/repositories/note_repository.dart';
 import '../../features/knowledge_base/domain/models/note.dart';
 import '../../features/planner/data/repositories/planner_repository.dart';
 import '../../features/planner/domain/models/task_item.dart';
 import '../models/common_enums.dart';
+import 'attachment_research_section.dart';
 import 'day_part_badge.dart';
 
 class QuickCaptureDialog extends StatefulWidget {
@@ -26,9 +29,16 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
   final TextEditingController _taskTitleController = TextEditingController();
   final TextEditingController _taskDurationController = TextEditingController(text: '30');
   Priority _selectedPriority = Priority.medium;
+  TaskStatus _selectedStatus = TaskStatus.notStarted;
   DayPart _selectedDayPart = DayPart.anytime;
   bool _isTopPriority = false;
   DateTime _selectedDate = DateTime.now();
+  String _recurrenceRule = 'none';
+  String? _selectedGoalId;
+  int? _pomodoroMinutes;
+  List<EmbeddedAttachment> _attachments = [];
+  List<String> _connectedNoteIds = [];
+  List<Goal> _activeGoals = const [];
 
   // Note controllers
   final TextEditingController _noteTitleController = TextEditingController();
@@ -46,6 +56,12 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
     _tabController = TabController(length: 3, vsync: this);
     if (widget.initialDayPart != null) {
       _selectedDayPart = widget.initialDayPart!;
+    }
+    if (sl.isRegistered<GoalRepository>()) {
+      _activeGoals = sl<GoalRepository>()
+          .getAllGoals()
+          .where((g) => g.status == GoalStatus.active)
+          .toList();
     }
   }
 
@@ -70,31 +86,46 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
     final duration = int.tryParse(_taskDurationController.text) ?? 30;
 
     if (sl.isRegistered<PlannerRepository>()) {
-      await sl<PlannerRepository>().saveTask(
+      final repo = sl<PlannerRepository>();
+      await repo.saveTask(
         TaskItem(
           id: id,
           title: title,
           priority: _selectedPriority,
-          status: TaskStatus.notStarted,
+          status: _selectedStatus,
           plannedDate: dateStr,
           dueTime: _selectedDayPart.taskDueTimeValue,
           estimatedDurationMinutes: duration,
           isTopPriority: _isTopPriority,
+          connectedGoalId: _selectedGoalId,
+          connectedNoteIds: _connectedNoteIds,
+          attachments: _attachments,
+          pomodoroMinutes: _pomodoroMinutes,
           createdAt: DateTime.now(),
         ),
       );
+      if (_recurrenceRule != 'none') {
+        await repo.setTaskRecurrence(id, _recurrenceRule);
+      }
     } else {
       await sl<LocalStorageService>().saveTask(id, {
         'id': id,
         'title': title,
         'priority': _selectedPriority.name,
-        'status': TaskStatus.notStarted.name,
+        'status': _selectedStatus.name,
         'planned_date': dateStr,
         'due_time': _selectedDayPart.taskDueTimeValue,
         'estimated_duration_minutes': duration,
         'is_top_priority': _isTopPriority,
+        'connected_goal_id': _selectedGoalId,
+        'connected_note_ids': _connectedNoteIds,
+        'attachments': _attachments.map((a) => a.toMap()).toList(),
+        'pomodoro_minutes': _pomodoroMinutes,
         'created_at': DateTime.now().toIso8601String(),
       });
+      if (_recurrenceRule != 'none' && sl.isRegistered<LocalStorageService>()) {
+        await sl<LocalStorageService>().setTaskRecurrence(id, _recurrenceRule);
+      }
     }
 
     if (mounted) {
@@ -240,7 +271,7 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
           const SizedBox(height: 16),
 
           SizedBox(
-            height: 340,
+            height: 410,
             child: TabBarView(
               controller: _tabController,
               children: [
@@ -332,6 +363,77 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
                 );
               }).toList(),
             ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final opt in const [
+                ('none', 'Once'),
+                ('daily', 'Daily'),
+                ('weekdays', 'Weekdays'),
+                ('weekly', 'Weekly'),
+                ('monthly', 'Monthly'),
+              ])
+                ChoiceChip(
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 10.5)),
+                  visualDensity: VisualDensity.compact,
+                  selected: _recurrenceRule == opt.$1,
+                  onSelected: (_) => setState(() => _recurrenceRule = opt.$1),
+                ),
+            ],
+          ),
+          if (_activeGoals.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String?>(
+              initialValue: _selectedGoalId,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Link to Goal (auto-advances progress)',
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                const DropdownMenuItem<String?>(value: null, child: Text('None')),
+                ..._activeGoals.map(
+                  (g) => DropdownMenuItem<String?>(
+                    value: g.id,
+                    child: Text(g.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
+                ),
+              ],
+              onChanged: (v) => setState(() => _selectedGoalId = v),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final st in const [TaskStatus.notStarted, TaskStatus.inProgress, TaskStatus.blocked])
+                ChoiceChip(
+                  label: Text(st.displayName, style: const TextStyle(fontSize: 10.5)),
+                  visualDensity: VisualDensity.compact,
+                  selected: _selectedStatus == st,
+                  onSelected: (_) => setState(() => _selectedStatus = st),
+                ),
+              for (final mins in const [null, 15, 25, 45])
+                ChoiceChip(
+                  label: Text(mins == null ? 'Pomodoro: Auto' : '🍅 ${mins}m', style: const TextStyle(fontSize: 10.5)),
+                  visualDensity: VisualDensity.compact,
+                  selected: _pomodoroMinutes == mins,
+                  onSelected: (_) => setState(() => _pomodoroMinutes = mins),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          AttachmentResearchEditor(
+            attachments: _attachments,
+            connectedNoteIds: _connectedNoteIds,
+            onAttachmentsChanged: (next) => setState(() => _attachments = next),
+            onConnectedNotesChanged: (next) => setState(() => _connectedNoteIds = next),
           ),
           const SizedBox(height: 8),
           Row(

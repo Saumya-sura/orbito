@@ -1,5 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
+import '../../../../core/services/global_undo_service.dart';
+import '../../../goals/domain/services/goal_progress_linker.dart';
 import '../../data/repositories/planner_repository.dart';
 import '../../domain/models/task_item.dart';
 import '../../domain/models/routine_models.dart';
@@ -37,8 +39,13 @@ class PlannerCubit extends Cubit<PlannerState> {
     final updated = task.copyWith(
       status: newStatus,
       completedAt: newStatus == TaskStatus.completed ? DateTime.now() : null,
+      clearCompletedAt: newStatus != TaskStatus.completed,
     );
     await _repository.saveTask(updated);
+    if (newStatus == TaskStatus.completed) {
+      await _repository.scheduleNextRecurrenceIfNeeded(updated);
+      await GoalProgressLinker.advanceGoalForCompletedTask(updated);
+    }
     if (state is PlannerLoaded) {
       loadDate((state as PlannerLoaded).selectedDate);
     }
@@ -79,8 +86,41 @@ class PlannerCubit extends Cubit<PlannerState> {
     }
   }
 
+  Future<void> cycleTaskWorkflowStatus(TaskItem task) async {
+    final next = task.status.nextWorkflowState;
+    await _repository.saveTask(task.copyWith(status: next));
+    if (state is PlannerLoaded) {
+      loadDate((state as PlannerLoaded).selectedDate);
+    }
+  }
+
+  Future<void> moveTaskToTopOfStack(TaskItem task) async {
+    if (state is! PlannerLoaded) return;
+    final loaded = state as PlannerLoaded;
+    int minOrder = 0;
+    for (final t in loaded.tasksForDate) {
+      if (t.stackOrder < minOrder) minOrder = t.stackOrder;
+    }
+    await _repository.saveTask(task.copyWith(stackOrder: minOrder - 1));
+    loadDate(loaded.selectedDate);
+  }
+
   Future<void> deleteTask(String taskId) async {
+    final existing = _repository.getAllTasks().where((t) => t.id == taskId).firstOrNull;
+    final rec = _repository.getTaskRecurrence(taskId);
     await _repository.deleteTask(taskId);
+    if (existing != null) {
+      GlobalUndoService().record(
+        label: 'Deleted task "${existing.title}"',
+        undoAction: () async {
+          await _repository.saveTask(existing);
+          if (rec != null) await _repository.setTaskRecurrence(existing.id, rec);
+          if (!isClosed && state is PlannerLoaded) {
+            loadDate((state as PlannerLoaded).selectedDate);
+          }
+        },
+      );
+    }
     if (state is PlannerLoaded) {
       loadDate((state as PlannerLoaded).selectedDate);
     }

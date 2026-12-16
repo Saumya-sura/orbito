@@ -13,22 +13,20 @@ class OrbitoReadLaterWidgetProvider : HomeWidgetProvider() {
         appWidgetIds: IntArray,
         widgetData: SharedPreferences
     ) {
-        for (appWidgetId in appWidgetIds) {
-            val views = RemoteViews(context.packageName, R.layout.orbito_read_later_widget).apply {
-                val estimate = widgetData.getString("read_later_estimate", "0-min read")
-                val tags = widgetData.getString("read_later_tags", "#reading_list")
-                val title = widgetData.getString("read_later_title", "All Caught Up")
-                val subtext = widgetData.getString("read_later_subtext", "No stale reading items")
+        val estimate = OrbitoWidgetSafe.readString(widgetData, "read_later_estimate", "0-min read")
+        val tags = OrbitoWidgetSafe.readString(widgetData, "read_later_tags", "#reading_list")
+        val title = OrbitoWidgetSafe.readString(widgetData, "read_later_title", "All Caught Up")
+        val subtext = OrbitoWidgetSafe.readString(widgetData, "read_later_subtext", "No stale reading items")
 
+        OrbitoWidgetSafe.updateIdsSafely("ReadLater", appWidgetIds) { appWidgetId ->
+            val views = RemoteViews(context.packageName, R.layout.orbito_read_later_widget).apply {
                 setTextViewText(R.id.widget_read_later_estimate, estimate)
                 setTextViewText(R.id.widget_read_later_tags, tags)
                 setTextViewText(R.id.widget_read_later_title, title)
                 setTextViewText(R.id.widget_read_later_subtext, subtext)
 
-                setOnClickPendingIntent(
-                    R.id.widget_read_later_container,
-                    OrbitoWidgetIntents.activity(context, "orbito://notes")
-                )
+                OrbitoWidgetIntents.activity(context, "orbito://notes")
+                    ?.let { setOnClickPendingIntent(R.id.widget_read_later_container, it) }
             }
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }

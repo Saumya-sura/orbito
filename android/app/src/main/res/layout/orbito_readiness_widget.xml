@@ -36,14 +36,14 @@
             android:maxLines="1" />
 
         <TextView
-            android:id="@+id/widget_readiness_jarvis_btn"
+            android:id="@+id/widget_readiness_focus_btn"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
-            android:background="@drawable/widget_btn_jarvis"
+            android:background="@drawable/widget_btn_dark_accent"
             android:paddingHorizontal="7dp"
             android:paddingVertical="3dp"
-            android:text="JARVIS"
+            android:text="FOCUS"
             android:textColor="#8EAA97"
             android:textSize="9.5sp"
             android:textStyle="bold"

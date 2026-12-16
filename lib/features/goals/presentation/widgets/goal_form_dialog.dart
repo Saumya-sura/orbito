@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
+import '../../../../core/di/service_locator.dart';
 import '../../../../core/theme/color_palette.dart';
 import '../../../../shared/models/common_enums.dart';
+import '../../../habits/data/repositories/habit_repository.dart';
+import '../../../habits/domain/models/habit.dart';
 import '../../domain/models/goal.dart';
 import '../../domain/models/goal_milestone.dart';
+import '../../domain/services/goal_progress_linker.dart';
 
 class GoalFormDialog extends StatefulWidget {
   final Goal? goal;
@@ -29,7 +33,9 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
   late DateTime _targetDate;
   String _category = 'Career';
   Priority _priority = Priority.medium;
-  final List<String> _milestones = [];
+  final List<({String id, String title, bool isCompleted})> _milestones = [];
+  List<Habit> _availableHabits = const [];
+  final Set<String> _linkedHabitIds = {};
 
   static const List<int> _presetCustomDays = [3, 5, 10, 15, 21, 30, 45, 60, 90];
 
@@ -45,15 +51,21 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
   @override
   void initState() {
     super.initState();
+    if (sl.isRegistered<HabitRepository>()) {
+      _availableHabits = sl<HabitRepository>().getHabits();
+    }
     if (widget.goal != null) {
       final g = widget.goal!;
+      _linkedHabitIds.addAll(GoalProgressLinker.getLinkedHabitIds(g.id));
       _titleController.text = g.title;
       _descController.text = g.description ?? '';
       _timeframe = g.timeframe;
       _targetDate = g.targetDate;
       _category = g.category;
       _priority = g.priority;
-      _milestones.addAll(g.milestones.map((m) => m.title));
+      _milestones.addAll(
+        g.milestones.map((m) => (id: m.id, title: m.title, isCompleted: m.isCompleted)),
+      );
       final base = DateTime(g.createdAt.year, g.createdAt.month, g.createdAt.day);
       final target = DateTime(g.targetDate.year, g.targetDate.month, g.targetDate.day);
       final days = target.difference(base).inDays.clamp(1, 3650);
@@ -93,7 +105,7 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
     final text = _milestoneController.text.trim();
     if (text.isNotEmpty) {
       setState(() {
-        _milestones.add(text);
+        _milestones.add((id: const Uuid().v4(), title: text, isCompleted: false));
         _milestoneController.clear();
       });
     }
@@ -106,9 +118,10 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
     final goalId = widget.goal?.id ?? const Uuid().v4();
     final milestoneObjects = _milestones.asMap().entries.map((entry) {
       return GoalMilestone(
-        id: const Uuid().v4(),
+        id: entry.value.id,
         goalId: goalId,
-        title: entry.value,
+        title: entry.value.title,
+        isCompleted: entry.value.isCompleted,
         sortOrder: entry.key,
       );
     }).toList();
@@ -122,11 +135,16 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
       category: _category,
       priority: _priority,
       status: widget.goal?.status ?? GoalStatus.active,
+      progressPercentage: widget.goal?.progressPercentage ?? 0,
       milestones: milestoneObjects,
       createdAt: widget.goal?.createdAt ?? DateTime.now(),
       updatedAt: DateTime.now(),
     );
 
+    if (_linkedHabitIds.isNotEmpty ||
+        GoalProgressLinker.getLinkedHabitIds(goalId).isNotEmpty) {
+      GoalProgressLinker.setLinkedHabitIds(goalId, _linkedHabitIds.toList());
+    }
     Navigator.pop(context, goal);
   }
 
@@ -314,22 +332,82 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
               ),
               const SizedBox(height: 8),
               if (_milestones.isNotEmpty)
-                ..._milestones.asMap().entries.map((entry) {
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.circle, size: 6, color: Colors.grey),
-                        const SizedBox(width: 6),
-                        Expanded(child: Text(entry.value, style: const TextStyle(fontSize: 12))),
-                        IconButton(
-                          icon: const Icon(Icons.close, size: 14),
-                          onPressed: () => setState(() => _milestones.removeAt(entry.key)),
+                SizedBox(
+                  width: 280,
+                  height: (_milestones.length * 42.0).clamp(44.0, 170.0),
+                  child: ReorderableListView.builder(
+                    buildDefaultDragHandles: false,
+                    itemCount: _milestones.length,
+                    onReorder: (oldIdx, newIdx) {
+                      setState(() {
+                        final target = newIdx > oldIdx ? newIdx - 1 : newIdx;
+                        final item = _milestones.removeAt(oldIdx);
+                        _milestones.insert(target, item);
+                      });
+                    },
+                    itemBuilder: (ctx, idx) {
+                      final m = _milestones[idx];
+                      return Padding(
+                        key: ValueKey('ms_${m.id}'),
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Row(
+                          children: [
+                            ReorderableDragStartListener(
+                              index: idx,
+                              child: const Icon(Icons.drag_indicator_rounded, size: 16, color: Colors.grey),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                m.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  decoration: m.isCompleted ? TextDecoration.lineThrough : null,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.close, size: 14),
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                              onPressed: () => setState(() => _milestones.removeAt(idx)),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                  );
-                }),
+                      );
+                    },
+                  ),
+                ),
+              if (_availableHabits.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'Linked Habits (completing habit auto-advances goal)',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: _availableHabits.map((h) {
+                    final selected = _linkedHabitIds.contains(h.id);
+                    return FilterChip(
+                      label: Text(h.title, style: const TextStyle(fontSize: 11)),
+                      selected: selected,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (val) => setState(() {
+                        if (val) {
+                          _linkedHabitIds.add(h.id);
+                        } else {
+                          _linkedHabitIds.remove(h.id);
+                        }
+                      }),
+                    );
+                  }).toList(),
+                ),
+              ],
             ],
           ),
         ),

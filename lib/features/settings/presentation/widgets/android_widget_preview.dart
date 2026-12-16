@@ -65,16 +65,11 @@ class AndroidWidgetPreviewCard extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: _pill('+ Capture', _primary, Colors.white),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
                     child: _pill(
-                      'Ask JARVIS',
-                      const Color(0xFF151D19),
-                      _sage,
-                      borderColor: _sage,
-                      icon: Icons.mic,
+                      '+ Capture Task / Thought',
+                      _primary,
+                      Colors.white,
+                      icon: Icons.add,
                     ),
                   ),
                 ],
@@ -109,72 +104,6 @@ class AndroidWidgetPreviewCard extends StatelessWidget {
                     ),
                   ),
                 ],
-              ),
-            ],
-          ),
-        );
-
-      case HomeWidgetService.jarvisDockWidgetProvider:
-        final pending = tasks.where((t) => !t.isCompleted).toList();
-        final headline = pending.isNotEmpty
-            ? 'Next: ${pending.first.title}'
-            : 'Systems Online • Tap to Command';
-        return _frame(
-          dark: true,
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(width: 6, height: 6, color: _sage),
-                        const SizedBox(width: 5),
-                        const Flexible(
-                          child: Text(
-                            'JARVIS • HUD',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: _sage,
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      headline,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xFFEAECE9),
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              Flexible(
-                flex: 0,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _dockAction('LISTEN', 'JARVIS', highlighted: true),
-                      const SizedBox(width: 4),
-                      _dockAction('FOCUS', 'Sprint'),
-                      const SizedBox(width: 4),
-                      _dockAction('PLAN', 'Today'),
-                    ],
-                  ),
-                ),
               ),
             ],
           ),
@@ -305,7 +234,7 @@ class AndroidWidgetPreviewCard extends StatelessWidget {
                       border: Border.all(color: _sage),
                     ),
                     child: const Text(
-                      'JARVIS',
+                      'FOCUS',
                       style: TextStyle(color: _sage, fontSize: 9, fontWeight: FontWeight.bold),
                     ),
                   ),
@@ -611,29 +540,6 @@ class AndroidWidgetPreviewCard extends StatelessWidget {
                 fontWeight: FontWeight.bold,
               ),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _dockAction(String top, String bottom, {bool highlighted = false}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-      decoration: BoxDecoration(
-        color: highlighted ? const Color(0xFF151D19) : const Color(0xFF1B231F),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: highlighted ? _sage : _darkBorder),
-      ),
-      child: Column(
-        children: [
-          Text(
-            top,
-            style: const TextStyle(color: _sage, fontSize: 9, fontWeight: FontWeight.bold),
-          ),
-          Text(
-            bottom,
-            style: const TextStyle(color: Color(0xFFEAECE9), fontSize: 8.5),
           ),
         ],
       ),

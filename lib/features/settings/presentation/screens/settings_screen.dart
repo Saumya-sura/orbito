@@ -11,9 +11,11 @@ import '../../../../core/network/supabase_service.dart';
 import '../../../../core/sync/sync_manager.dart';
 import '../../../../core/theme/color_palette.dart';
 import '../../../../shared/widgets/calm_card.dart';
+import '../../../../shared/widgets/orbito_ambient_canvas.dart';
 import '../widgets/android_widget_preview.dart';
 import '../widgets/cloud_auth_dialog.dart';
 import '../widgets/onboarding_dialog.dart';
+import '../widgets/sync_queue_inspector_sheet.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -173,6 +175,7 @@ class _SettingsScreenState extends State<SettingsScreen>
     final isMobile = MediaQuery.sizeOf(context).width < 800;
 
     return Scaffold(
+      backgroundColor: context.orbitoScaffoldBg,
       appBar: AppBar(
         leading: isMobile
             ? IconButton(
@@ -436,61 +439,149 @@ class _SettingsScreenState extends State<SettingsScreen>
                       ),
                   ],
                 ),
+                const Divider(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => SyncQueueInspectorSheet.show(context),
+                        icon: const Icon(Icons.storage_rounded, size: 15),
+                        label: Text(
+                          'Queue (${_storage.getSyncQueueEntries().length}) & Conflict Guard',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
           const SizedBox(height: 20),
 
-          // Appearance & Theme Selector (#7)
+          // Appearance & Theme Studio (Brightness + Options 3 to 12)
           CalmCard(
             padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Appearance & Theme',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  'Switch seamlessly between Forest Sage light and Obsidian dark themes.',
-                  style: TextStyle(fontSize: 12, color: Colors.grey),
-                ),
-                const SizedBox(height: 12),
-                AnimatedBuilder(
-                  animation: AppPreferencesController(),
-                  builder: (context, _) {
-                    final prefs = AppPreferencesController();
-                    return Row(
+            child: AnimatedBuilder(
+              animation: AppPreferencesController(),
+              builder: (context, _) {
+                final prefs = AppPreferencesController();
+                final spec = context.orbitoTheme;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Appearance & Theme',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: spec.palette.primaryTint,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: spec.palette.primary.withValues(
+                                alpha: 0.35,
+                              ),
+                            ),
+                          ),
+                          child: Text(
+                            'Option ${prefs.visualTheme.optionNumber}',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: spec.palette.primary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Default: Option 3 (Vision Spatial Glass). Switch brightness or choose Options 3–12 anytime.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: spec.palette.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
                       children: [
                         _ThemeModeOptionChip(
                           label: 'System',
                           icon: Icons.brightness_auto_outlined,
                           selected: prefs.themeMode == ThemeMode.system,
-                          primaryColor: primaryColor,
+                          primaryColor: spec.palette.primary,
                           onTap: () => prefs.setThemeMode(ThemeMode.system),
                         ),
                         const SizedBox(width: 8),
                         _ThemeModeOptionChip(
-                          label: 'Linen Light',
+                          label: 'Light',
                           icon: Icons.wb_sunny_outlined,
                           selected: prefs.themeMode == ThemeMode.light,
-                          primaryColor: primaryColor,
+                          primaryColor: spec.palette.primary,
                           onTap: () => prefs.setThemeMode(ThemeMode.light),
                         ),
                         const SizedBox(width: 8),
                         _ThemeModeOptionChip(
-                          label: 'Obsidian Dark',
+                          label: 'Dark',
                           icon: Icons.dark_mode_outlined,
                           selected: prefs.themeMode == ThemeMode.dark,
-                          primaryColor: primaryColor,
+                          primaryColor: spec.palette.primary,
                           onTap: () => prefs.setThemeMode(ThemeMode.dark),
                         ),
                       ],
-                    );
-                  },
-                ),
-              ],
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'VISUAL THEME PRESETS (OPTIONS 3–12)',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.9,
+                        color: spec.palette.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final cols = constraints.maxWidth >= 680 ? 5 : 2;
+                        const spacing = 10.0;
+                        final tileWidth =
+                            (constraints.maxWidth - (spacing * (cols - 1))) /
+                            cols;
+                        return Wrap(
+                          spacing: spacing,
+                          runSpacing: spacing,
+                          children: OrbitoVisualTheme.values.map((theme) {
+                            return SizedBox(
+                              width: tileWidth,
+                              child: _VisualThemePresetCard(
+                                theme: theme,
+                                selected: prefs.visualTheme == theme,
+                                previewDark: isDark || theme.darkDefault,
+                                onTap: () => prefs.setVisualTheme(theme),
+                              ),
+                            );
+                          }).toList(),
+                        );
+                      },
+                    ),
+                  ],
+                );
+              },
             ),
           ),
           const SizedBox(height: 20),
@@ -561,6 +652,91 @@ class _SettingsScreenState extends State<SettingsScreen>
                         },
                       ),
                     ),
+                    const Divider(),
+                    Material(
+                      color: Colors.transparent,
+                      child: SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: const Text(
+                          'Weekday Focus vs Weekend Recharge Mode',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          prefs.weekendRechargeMode
+                              ? 'Mon-Fri: ${prefs.weekdayCapacityHours.toStringAsFixed(1)}h • Sat-Sun: ${prefs.weekendCapacityHours.toStringAsFixed(1)}h'
+                              : 'Fixed ${prefs.weekdayCapacityHours.toStringAsFixed(1)}h every day',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: Colors.grey,
+                          ),
+                        ),
+                        value: prefs.weekendRechargeMode,
+                        activeThumbColor: primaryColor,
+                        onChanged: (v) => prefs.setDayProfileConfiguration(
+                          weekendRechargeMode: v,
+                        ),
+                      ),
+                    ),
+                    if (prefs.weekendRechargeMode) ...[
+                      Row(
+                        children: [
+                          const Text(
+                            'Mon-Fri',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          Expanded(
+                            child: Slider(
+                              value: prefs.weekdayCapacityHours,
+                              min: 1.0,
+                              max: 10.0,
+                              divisions: 18,
+                              activeColor: primaryColor,
+                              onChanged: (v) => prefs
+                                  .setDayProfileConfiguration(weekdayHours: v),
+                            ),
+                          ),
+                          Text(
+                            '${prefs.weekdayCapacityHours.toStringAsFixed(1)}h',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: primaryColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Row(
+                        children: [
+                          const Text(
+                            'Sat-Sun',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          Expanded(
+                            child: Slider(
+                              value: prefs.weekendCapacityHours,
+                              min: 0.5,
+                              max: 8.0,
+                              divisions: 15,
+                              activeColor: const Color(0xFF4C9A9A),
+                              onChanged: (v) => prefs
+                                  .setDayProfileConfiguration(weekendHours: v),
+                            ),
+                          ),
+                          Text(
+                            '${prefs.weekendCapacityHours.toStringAsFixed(1)}h',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF4C9A9A),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 );
               },
@@ -786,6 +962,29 @@ class _SettingsScreenState extends State<SettingsScreen>
                           await _refreshBackgroundHealth();
                         },
                       ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            await OsReminderService.triggerTestInteractiveReminder();
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Sent interactive Android notification (Mark Done / Snooze 30m / 25m Focus)',
+                                ),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.notifications_active_outlined, size: 16),
+                          label: const Text(
+                            'Test Interactive Notification Actions',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ),
                     ],
                   ],
                 );
@@ -804,12 +1003,15 @@ class _SettingsScreenState extends State<SettingsScreen>
                   children: [
                     Icon(Icons.widgets_outlined, color: primaryColor, size: 20),
                     const SizedBox(width: 8),
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        'Android Home-Screen Widgets (10)',
+                        'Android Home-Screen Widgets (${HomeWidgetService.androidWidgetCatalog.length})',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
                   ],
@@ -831,7 +1033,10 @@ class _SettingsScreenState extends State<SettingsScreen>
                         foregroundColor: Colors.white,
                       ),
                       icon: const Icon(Icons.add_to_home_screen, size: 16),
-                      label: const Text('Add Home Widget', style: TextStyle(fontSize: 12)),
+                      label: const Text(
+                        'Add Home Widget',
+                        style: TextStyle(fontSize: 12),
+                      ),
                     ),
                     OutlinedButton.icon(
                       onPressed: () async {
@@ -839,17 +1044,70 @@ class _SettingsScreenState extends State<SettingsScreen>
                         await HomeWidgetService.syncAllWidgets();
                         if (mounted) {
                           messenger.showSnackBar(
-                            const SnackBar(
-                              content: Text('Synced all 10 Android home-screen widgets.'),
+                            SnackBar(
+                              content: Text(
+                                'Synced all ${HomeWidgetService.androidWidgetCatalog.length} Android home-screen widgets.',
+                              ),
                               behavior: SnackBarBehavior.floating,
                             ),
                           );
                         }
                       },
                       icon: const Icon(Icons.refresh, size: 16),
-                      label: const Text('Refresh All', style: TextStyle(fontSize: 12)),
+                      label: const Text(
+                        'Refresh All',
+                        style: TextStyle(fontSize: 12),
+                      ),
                     ),
                   ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          // Web Keyboard Shortcuts & Command Palette Card
+          CalmCard(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.keyboard_alt_outlined,
+                      color: primaryColor,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Web Keyboard Shortcuts & Command Palette',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Use Ctrl/Cmd+K for quick jump across Notes, Tasks, Goals & Habits, Ctrl/Cmd+Q for Quick Capture, or open the full shortcuts reference.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+                const SizedBox(height: 12),
+                ElevatedButton.icon(
+                  onPressed: () => context.go('/shortcuts'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: primaryColor,
+                    foregroundColor: Colors.white,
+                  ),
+                  icon: const Icon(Icons.keyboard_rounded, size: 16),
+                  label: const Text(
+                    'View All Web Shortcuts',
+                    style: TextStyle(fontSize: 12),
+                  ),
                 ),
               ],
             ),
@@ -860,7 +1118,8 @@ class _SettingsScreenState extends State<SettingsScreen>
   }
 
   void _showAndroidWidgetsPicker(Color primaryColor) {
-    final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    final isAndroid =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -881,7 +1140,10 @@ class _SettingsScreenState extends State<SettingsScreen>
                     const Expanded(
                       child: Text(
                         'Add Orbito Android Widget',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
                     IconButton(
@@ -893,7 +1155,10 @@ class _SettingsScreenState extends State<SettingsScreen>
               ),
               if (!isAndroid)
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 4,
+                  ),
                   child: Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(10),
@@ -927,7 +1192,8 @@ class _SettingsScreenState extends State<SettingsScreen>
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Wrap(
-                                      crossAxisAlignment: WrapCrossAlignment.center,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
                                       spacing: 6,
                                       runSpacing: 4,
                                       children: [
@@ -944,8 +1210,12 @@ class _SettingsScreenState extends State<SettingsScreen>
                                             vertical: 2,
                                           ),
                                           decoration: BoxDecoration(
-                                            color: Colors.grey.withValues(alpha: 0.16),
-                                            borderRadius: BorderRadius.circular(6),
+                                            color: Colors.grey.withValues(
+                                              alpha: 0.16,
+                                            ),
+                                            borderRadius: BorderRadius.circular(
+                                              6,
+                                            ),
                                           ),
                                           child: Text(
                                             item.cellSizeLabel,
@@ -962,8 +1232,11 @@ class _SettingsScreenState extends State<SettingsScreen>
                                               vertical: 2,
                                             ),
                                             decoration: BoxDecoration(
-                                              color: primaryColor.withValues(alpha: 0.14),
-                                              borderRadius: BorderRadius.circular(6),
+                                              color: primaryColor.withValues(
+                                                alpha: 0.14,
+                                              ),
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
                                             ),
                                             child: Text(
                                               'Interactive',
@@ -990,9 +1263,10 @@ class _SettingsScreenState extends State<SettingsScreen>
                               const SizedBox(width: 8),
                               ElevatedButton(
                                 onPressed: () async {
-                                  final ok = await HomeWidgetService.requestPinAndroidWidget(
-                                    item.providerName,
-                                  );
+                                  final ok =
+                                      await HomeWidgetService.requestPinAndroidWidget(
+                                        item.providerName,
+                                      );
                                   if (!mounted) return;
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
@@ -1000,8 +1274,8 @@ class _SettingsScreenState extends State<SettingsScreen>
                                         ok
                                             ? 'Requested launcher pin for "${item.title}".'
                                             : (isAndroid
-                                                ? 'Your launcher does not support 1-tap pinning; add "${item.title}" from your home-screen Widgets menu.'
-                                                : 'Open Orbito on an Android phone to pin "${item.title}".'),
+                                                  ? 'Your launcher does not support 1-tap pinning; add "${item.title}" from your home-screen Widgets menu.'
+                                                  : 'Open Orbito on an Android phone to pin "${item.title}".'),
                                       ),
                                       behavior: SnackBarBehavior.floating,
                                     ),
@@ -1016,12 +1290,17 @@ class _SettingsScreenState extends State<SettingsScreen>
                                   ),
                                   minimumSize: Size.zero,
                                 ),
-                                child: const Text('Pin', style: TextStyle(fontSize: 11)),
+                                child: const Text(
+                                  'Pin',
+                                  style: TextStyle(fontSize: 11),
+                                ),
                               ),
                             ],
                           ),
                           const SizedBox(height: 10),
-                          AndroidWidgetPreviewCard(providerName: item.providerName),
+                          AndroidWidgetPreviewCard(
+                            providerName: item.providerName,
+                          ),
                         ],
                       ),
                     );
@@ -1090,6 +1369,151 @@ class _ThemeModeOptionChip extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VisualThemePresetCard extends StatelessWidget {
+  final OrbitoVisualTheme theme;
+  final bool selected;
+  final bool previewDark;
+  final VoidCallback onTap;
+
+  const _VisualThemePresetCard({
+    required this.theme,
+    required this.selected,
+    required this.previewDark,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final preset = OrbitoThemePalettes.forTheme(theme);
+    final p = previewDark ? preset.dark : preset.light;
+    final activeBorder = context.orbitoTheme.palette.primary;
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: 'Option ${theme.optionNumber} ${theme.title}',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(14),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: p.bg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: selected ? activeBorder : p.border,
+                width: selected ? 2.0 : 1.0,
+              ),
+              boxShadow: selected
+                  ? [
+                      BoxShadow(
+                        color: p.primary.withValues(alpha: 0.28),
+                        blurRadius: 12,
+                        offset: const Offset(0, 3),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Mini UI preview header bar + accent swatches
+                Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(color: p.border, width: 0.8),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 18,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: p.primary,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Container(
+                        width: 8,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: p.secondary,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
+                      const Spacer(),
+                      if (selected)
+                        Icon(
+                          Icons.check_circle_rounded,
+                          size: 13,
+                          color: p.primary,
+                        )
+                      else
+                        Container(
+                          width: 9,
+                          height: 9,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(color: p.primary, width: 1.5),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Text(
+                      'OPT ${theme.optionNumber}',
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.6,
+                        color: p.primary,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        theme.badge,
+                        textAlign: TextAlign.right,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w600,
+                          color: p.textMuted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  theme.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: p.textMain,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

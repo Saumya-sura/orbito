@@ -3,7 +3,10 @@ import 'package:go_router/go_router.dart';
 import 'package:orbito/core/services/app_preferences_controller.dart';
 import 'package:orbito/core/services/focus_alarm_service.dart';
 import 'package:orbito/core/services/focus_session_controller.dart';
+import 'package:orbito/core/services/global_undo_service.dart';
+import 'package:orbito/core/theme/color_palette.dart';
 import 'package:orbito/features/focus/domain/models/focus_session.dart';
+import 'focus_note_scratchpad_sheet.dart';
 
 /// Persistent App-Wide Host that renders:
 /// 1) Floating Mini Focus Pill whenever a Focus session runs while browsing other tabs
@@ -28,6 +31,8 @@ class _FocusAlarmHostOverlayState extends State<FocusAlarmHostOverlay>
   final FocusSessionController _controller = FocusSessionController();
   late AnimationController _pulseController;
   String _selectedQuality = 'locked_in';
+  final TextEditingController _debriefController = TextEditingController();
+  Offset? _tickerPos;
 
   @override
   void initState() {
@@ -62,6 +67,7 @@ class _FocusAlarmHostOverlayState extends State<FocusAlarmHostOverlay>
     _alarm.isRingingNotifier.removeListener(_onAlarmStateChanged);
     _controller.removeListener(_onControllerChanged);
     _pulseController.dispose();
+    _debriefController.dispose();
     super.dispose();
   }
 
@@ -82,78 +88,169 @@ class _FocusAlarmHostOverlayState extends State<FocusAlarmHostOverlay>
       children: [
         widget.child,
 
-        // Live Floating Focus Bar when user browses Home/Notes/Planner during an active session
+        // Draggable Floating Focus Ticker Pill when browsing other tabs
         if (showMiniBar)
-          Positioned(
-            right: 16,
-            bottom: 84,
-            child: SafeArea(
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: () => context.go('/focus'),
-                  borderRadius: BorderRadius.circular(24),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0F1311),
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(
-                        color: const Color(0xFF8EAA97).withValues(alpha: 0.65),
+          LayoutBuilder(
+            builder: (ctx, box) {
+              final maxX = (box.maxWidth - 210).clamp(12.0, 2000.0);
+              final maxY = (box.maxHeight - 64).clamp(12.0, 2000.0);
+              final pos = _tickerPos ?? Offset(maxX - 4, (maxY - 76).clamp(12.0, maxY));
+              final left = pos.dx.clamp(12.0, maxX);
+              final top = pos.dy.clamp(12.0, maxY);
+
+              return Stack(
+                children: [
+                  Positioned(
+                    left: left,
+                    top: top,
+                    child: GestureDetector(
+                      onPanUpdate: (details) {
+                        setState(() {
+                          _tickerPos = Offset(
+                            (left + details.delta.dx).clamp(12.0, maxX),
+                            (top + details.delta.dy).clamp(12.0, maxY),
+                          );
+                        });
+                      },
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          onTap: () => context.go('/focus'),
+                          borderRadius: BorderRadius.circular(24),
+                          child: Container(
+                            constraints: const BoxConstraints(maxWidth: 225),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: OrbitoThemePalettes.activePreset.dark.surface.withValues(alpha: 0.94),
+                              borderRadius: BorderRadius.circular(24),
+                              border: Border.all(
+                                color: OrbitoThemePalettes.activePreset.dark.primary.withValues(alpha: 0.65),
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.35),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.drag_indicator_rounded, size: 14, color: Colors.white54),
+                                const SizedBox(width: 4),
+                                Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: BoxDecoration(
+                                    color: snap.isRunning
+                                        ? OrbitoThemePalettes.activePreset.dark.primary
+                                        : Colors.amber,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 7),
+                                Text(
+                                  _fmt(snap.displaySeconds),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    fontFeatures: [FontFeature.tabularFigures()],
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    snap.taskTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(color: Colors.white70, fontSize: 11),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                InkWell(
+                                  onTap: () {
+                                    if (snap.isRunning) {
+                                      _controller.pause();
+                                    } else {
+                                      _controller.resume();
+                                    }
+                                  },
+                                  child: Icon(
+                                    snap.isRunning ? Icons.pause_circle : Icons.play_circle,
+                                    size: 18,
+                                    color: OrbitoThemePalettes.activePreset.dark.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.35),
-                          blurRadius: 16,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: snap.isRunning
-                                ? const Color(0xFF8EAA97)
-                                : Colors.amber,
-                            shape: BoxShape.circle,
-                          ),
+                  ),
+                ],
+              );
+            },
+          ),
+
+        // Global Floating Undo Bar (bottom center overlay)
+        AnimatedBuilder(
+          animation: GlobalUndoService(),
+          builder: (ctx, _) {
+            final entry = GlobalUndoService().activeToastEntry;
+            if (entry == null) return const SizedBox.shrink();
+            return Positioned(
+              left: 16,
+              right: 16,
+              bottom: 18,
+              child: SafeArea(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: Material(
+                      elevation: 6,
+                      borderRadius: BorderRadius.circular(14),
+                      color: OrbitoThemePalettes.activePreset.dark.surface,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        child: Row(
+                          children: [
+                            Icon(Icons.history_rounded, size: 17, color: OrbitoThemePalettes.activePreset.dark.primary),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                entry.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => GlobalUndoService().undoLatest(),
+                              child: Text(
+                                'UNDO',
+                                style: TextStyle(color: OrbitoThemePalettes.activePreset.dark.primary, fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.close, size: 15, color: Colors.white54),
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                              onPressed: () => GlobalUndoService().dismissToast(),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '${_fmt(snap.displaySeconds)} • ${snap.focusCategory}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        IconButton(
-                          constraints: const BoxConstraints(),
-                          padding: EdgeInsets.zero,
-                          iconSize: 18,
-                          color: const Color(0xFF8EAA97),
-                          icon: Icon(snap.isRunning ? Icons.pause_circle : Icons.play_circle),
-                          onPressed: () {
-                            if (snap.isRunning) {
-                              _controller.pause();
-                            } else {
-                              _controller.resume();
-                            }
-                          },
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
+        ),
 
         // Persistent Non-Dismissible Alarm Overlay when Focus completes
         ValueListenableBuilder<bool>(
@@ -378,6 +475,23 @@ class _FocusAlarmHostOverlayState extends State<FocusAlarmHostOverlay>
                                         ),
                                     ],
                                   ),
+                                  const SizedBox(height: 12),
+                                  TextField(
+                                    controller: _debriefController,
+                                    style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                                    decoration: InputDecoration(
+                                      hintText: 'Quick debrief: what moved forward? (saves to note)',
+                                      hintStyle: const TextStyle(color: Colors.white38, fontSize: 11.5),
+                                      prefixIcon: Icon(Icons.edit_note_rounded, color: OrbitoThemePalettes.activePreset.dark.primary, size: 18),
+                                      filled: true,
+                                      fillColor: OrbitoThemePalettes.activePreset.dark.surfaceInset,
+                                      isDense: true,
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                        borderSide: const BorderSide(color: Colors.white12),
+                                      ),
+                                    ),
+                                  ),
                                 ],
                                 const SizedBox(height: 18),
                                 // Primary Explicit Dismiss Action
@@ -385,6 +499,7 @@ class _FocusAlarmHostOverlayState extends State<FocusAlarmHostOverlay>
                                   width: double.infinity,
                                   child: ElevatedButton.icon(
                                     onPressed: () async {
+                                      final debriefText = _debriefController.text.trim();
                                       await _alarm.dismissAlarm();
                                       if (hasBreak &&
                                           AppPreferencesController().autoStartBreakOnDismiss) {
@@ -395,6 +510,15 @@ class _FocusAlarmHostOverlayState extends State<FocusAlarmHostOverlay>
                                           session,
                                           _selectedQuality,
                                         );
+                                        if (debriefText.isNotEmpty) {
+                                          await FocusNoteDebriefHelper.appendEntryToNote(
+                                            noteId: _controller.lastCompletedNoteId,
+                                            entryText: debriefText,
+                                            sessionTitle: session.taskTitle,
+                                            focusedMinutes: session.focusedMinutes,
+                                          );
+                                          _debriefController.clear();
+                                        }
                                       }
                                     },
                                     style: ElevatedButton.styleFrom(
@@ -435,8 +559,8 @@ class _FocusAlarmHostOverlayState extends State<FocusAlarmHostOverlay>
                                         _controller.startRestBreak();
                                       },
                                       style: OutlinedButton.styleFrom(
-                                        foregroundColor: const Color(0xFF8EAA97),
-                                        side: const BorderSide(color: Color(0xFF8EAA97)),
+                                        foregroundColor: OrbitoThemePalettes.activePreset.dark.primary,
+                                        side: BorderSide(color: OrbitoThemePalettes.activePreset.dark.primary),
                                         padding: const EdgeInsets.symmetric(vertical: 14),
                                         shape: RoundedRectangleBorder(
                                           borderRadius: BorderRadius.circular(14),

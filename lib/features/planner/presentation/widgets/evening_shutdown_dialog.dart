@@ -105,71 +105,78 @@ class _EveningShutdownDialogState extends State<EveningShutdownDialog> {
               ),
               if (focusStats != null) ...[
                 const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF131815),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: const Color(0xFF8EAA97).withValues(alpha: 0.35)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Row(
+                Builder(
+                  builder: (context) {
+                    final p = context.orbitoTheme.palette;
+                    final darkSurface = OrbitoThemePalettes.activePreset.dark;
+                    final accent = p.primary;
+                    return Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: context.orbitoTheme.isDark ? p.surfaceInset : darkSurface.surface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: accent.withValues(alpha: 0.35)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(Icons.center_focus_strong, color: Color(0xFF8EAA97), size: 15),
-                          SizedBox(width: 6),
-                          Text(
-                            'END-OF-DAY FOCUS LEDGER (DAY • WEEK • MONTH)',
-                            style: TextStyle(
-                              color: Color(0xFF8EAA97),
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 1.0,
+                          Row(
+                            children: [
+                              Icon(Icons.center_focus_strong, color: darkSurface.primary, size: 15),
+                              const SizedBox(width: 6),
+                              Text(
+                                'END-OF-DAY FOCUS LEDGER (DAY • WEEK • MONTH)',
+                                style: TextStyle(
+                                  color: darkSurface.primary,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  letterSpacing: 1.0,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Today: ${focusStats.today.formattedDuration} (${focusStats.today.sessionCount})',
+                                style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                              ),
+                              Text(
+                                'Week: ${focusStats.thisWeek.formattedDuration}',
+                                style: TextStyle(color: darkSurface.textMain, fontSize: 12),
+                              ),
+                              Text(
+                                'Month: ${focusStats.thisMonth.formattedDuration}',
+                                style: TextStyle(color: darkSurface.secondary, fontSize: 12, fontWeight: FontWeight.w600),
+                              ),
+                            ],
+                          ),
+                          if (focusStats.today.earnedTags.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: focusStats.today.earnedTags.map((tag) {
+                                return Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: darkSurface.primaryTint,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    '★ $tag',
+                                    style: TextStyle(color: darkSurface.primary, fontSize: 10, fontWeight: FontWeight.bold),
+                                  ),
+                                );
+                              }).toList(),
                             ),
-                          ),
+                          ],
                         ],
                       ),
-                      const SizedBox(height: 10),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            'Today: ${focusStats.today.formattedDuration} (${focusStats.today.sessionCount})',
-                            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
-                          ),
-                          Text(
-                            'Week: ${focusStats.thisWeek.formattedDuration}',
-                            style: const TextStyle(color: Color(0xFFD0DDD3), fontSize: 12),
-                          ),
-                          Text(
-                            'Month: ${focusStats.thisMonth.formattedDuration}',
-                            style: const TextStyle(color: Color(0xFFD4A253), fontSize: 12, fontWeight: FontWeight.w600),
-                          ),
-                        ],
-                      ),
-                      if (focusStats.today.earnedTags.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          children: focusStats.today.earnedTags.map((tag) {
-                            return Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF8EAA97).withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                '★ $tag',
-                                style: const TextStyle(color: Color(0xFF8EAA97), fontSize: 10, fontWeight: FontWeight.bold),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                      ],
-                    ],
-                  ),
+                    );
+                  },
                 ),
               ],
               const SizedBox(height: 24),

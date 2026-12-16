@@ -6,6 +6,7 @@ import '../../features/habits/presentation/screens/habits_screen.dart';
 import '../../features/focus/presentation/screens/focus_centre_screen.dart';
 import '../../features/knowledge_base/presentation/screens/knowledge_base_screen.dart';
 import '../../features/insights/presentation/screens/insights_screen.dart';
+import '../../features/settings/presentation/screens/keyboard_shortcuts_screen.dart';
 import '../../features/settings/presentation/screens/settings_screen.dart';
 import '../../shared/widgets/responsive_scaffold.dart';
 
@@ -65,10 +66,12 @@ final GoRouter appRouter = GoRouter(
             final mode = state.uri.queryParameters['mode'];
             final taskId = state.uri.queryParameters['taskId'];
             final title = state.uri.queryParameters['title'];
+            final minsRaw = state.uri.queryParameters['minutes'];
             return FocusCentreScreen(
               initialMode: mode,
               initialTaskId: taskId,
               initialTitle: title,
+              initialMinutes: int.tryParse(minsRaw ?? ''),
             );
           },
         ),
@@ -82,11 +85,18 @@ final GoRouter appRouter = GoRouter(
         ),
         GoRoute(
           path: '/insights',
-          builder: (context, state) => const InsightsScreen(),
+          builder: (context, state) {
+            final action = state.uri.queryParameters['action'];
+            return InsightsScreen(initialAction: action);
+          },
         ),
         GoRoute(
           path: '/settings',
           builder: (context, state) => const SettingsScreen(),
+        ),
+        GoRoute(
+          path: '/shortcuts',
+          builder: (context, state) => const KeyboardShortcutsScreen(),
         ),
       ],
     ),

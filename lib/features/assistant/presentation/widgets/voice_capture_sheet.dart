@@ -13,7 +13,7 @@ import 'package:orbito/features/knowledge_base/domain/models/note.dart';
 import 'package:orbito/shared/models/common_enums.dart';
 import 'package:orbito/shared/widgets/calm_card.dart';
 import 'package:orbito/shared/widgets/priority_chip.dart';
-import 'package:orbito/core/services/jarvis_voice_service.dart';
+import 'package:orbito/core/services/voice_speech_service.dart';
 import 'package:uuid/uuid.dart';
 import 'voice_modulation_bars.dart';
 
@@ -70,7 +70,7 @@ class _VoiceCaptureSheetState extends State<VoiceCaptureSheet>
 
   @override
   void dispose() {
-    JarvisVoiceService().stopListening();
+    VoiceSpeechService().stopListening();
     _pulseController.dispose();
     _transcriptController.dispose();
     super.dispose();
@@ -79,7 +79,7 @@ class _VoiceCaptureSheetState extends State<VoiceCaptureSheet>
   Future<void> _toggleListening() async {
     if (_isListening) {
       _manualStopRequested = true;
-      await JarvisVoiceService().stopListening();
+      await VoiceSpeechService().stopListening();
       if (mounted) {
         setState(() => _isListening = false);
         _analyzeTranscript(_transcriptController.text);
@@ -94,7 +94,7 @@ class _VoiceCaptureSheetState extends State<VoiceCaptureSheet>
           _parsedItems = [];
         });
       }
-      final started = await JarvisVoiceService().startListening(
+      final started = await VoiceSpeechService().startListening(
         onResult: (words) {
           if (mounted) {
             setState(() {
@@ -144,7 +144,7 @@ class _VoiceCaptureSheetState extends State<VoiceCaptureSheet>
       if (!started && mounted && _isListening) {
         setState(() {
           _isListening = false;
-          _voiceError ??= JarvisVoiceService().speechErrorNotifier.value ??
+          _voiceError ??= VoiceSpeechService().speechErrorNotifier.value ??
               'Microphone could not start. Check permissions or type below.';
         });
       }
@@ -330,10 +330,10 @@ class _VoiceCaptureSheetState extends State<VoiceCaptureSheet>
             child: AnimatedBuilder(
               animation: Listenable.merge([
                 _pulseController,
-                JarvisVoiceService().voiceLevelNotifier,
+                VoiceSpeechService().voiceLevelNotifier,
               ]),
               builder: (context, child) {
-                final voiceLevel = JarvisVoiceService().voiceLevelNotifier.value;
+                final voiceLevel = VoiceSpeechService().voiceLevelNotifier.value;
                 final scale = _isListening
                     ? 1.0 + (_pulseController.value * 0.16) + (voiceLevel * 0.22)
                     : 1.0 + (_pulseController.value * 0.12);
@@ -403,13 +403,13 @@ class _VoiceCaptureSheetState extends State<VoiceCaptureSheet>
                 ? AnimatedBuilder(
                     animation: Listenable.merge([
                       _pulseController,
-                      JarvisVoiceService().voiceLevelNotifier,
+                      VoiceSpeechService().voiceLevelNotifier,
                     ]),
                     builder: (context, _) {
                       return Column(
                         children: [
                           VoiceModulationBars(
-                            level: JarvisVoiceService().voiceLevelNotifier.value,
+                            level: VoiceSpeechService().voiceLevelNotifier.value,
                             phase: _pulseController.value,
                             active: true,
                             color: Colors.redAccent,

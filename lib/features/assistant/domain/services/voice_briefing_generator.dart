@@ -1,4 +1,5 @@
 import 'package:intl/intl.dart';
+import 'package:orbito/features/goals/domain/models/goal.dart';
 import 'package:orbito/features/habits/domain/models/habit.dart';
 import 'package:orbito/features/habits/domain/models/habit_completion.dart';
 import 'package:orbito/features/planner/domain/models/task_item.dart';
@@ -32,6 +33,7 @@ class VoiceBriefingGenerator {
     required List<Habit> scheduledHabits,
     required List<HabitCompletion> todayCompletions,
     List<FocusSession> focusSessions = const [],
+    List<Goal> activeGoals = const [],
     double capacityHours = 4.5,
   }) {
     final dateStr = DateFormat('EEEE, MMMM d').format(date);
@@ -98,6 +100,24 @@ class VoiceBriefingGenerator {
     if (focusSummary.thisWeek.totalMinutes > 0) {
       sb.write('This week you have already logged ${focusSummary.thisWeek.spokenDuration} of deep focus at rank Level ${focusSummary.rankProfile.level} ${focusSummary.rankProfile.rankTitle}. ');
       bullets.add('Focus Centre: ${focusSummary.thisWeek.formattedDuration} this week • ${focusSummary.rankProfile.rankTitle}');
+    }
+
+    // 5. Goals Pace Watch
+    if (activeGoals.isNotEmpty) {
+      final behindGoals = activeGoals
+          .where((g) =>
+              g.status == GoalStatus.active &&
+              (g.computePaceForecast(referenceDate: date).status == GoalPaceStatus.behind ||
+                  g.computePaceForecast(referenceDate: date).status == GoalPaceStatus.overdue))
+          .toList();
+      if (behindGoals.isNotEmpty) {
+        final names = behindGoals.take(2).map((g) => g.title).join(' and ');
+        sb.write('Goals behind pace to prioritize today: $names. ');
+        bullets.add('Goals Behind Pace: ${behindGoals.map((g) => g.title).take(3).join(", ")}');
+      } else {
+        sb.write('All ${activeGoals.length} active goals are tracking cleanly on pace. ');
+        bullets.add('${activeGoals.length} active goals on pace');
+      }
     }
 
     sb.write('Begin intentionally, protect your attention, and have a fulfilling day.');

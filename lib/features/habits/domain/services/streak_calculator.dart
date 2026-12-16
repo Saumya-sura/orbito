@@ -81,7 +81,7 @@ class StreakCalculator {
     final now = referenceDate ?? DateTime.now();
     final todayStr = DateFormat('yyyy-MM-dd').format(now);
     final completionDates = completions
-        .where((c) => c.isCompleted)
+        .where((c) => c.countsTowardStreak)
         .map((c) => c.completionDate)
         .toSet();
 
@@ -127,7 +127,7 @@ class StreakCalculator {
     if (completions.isEmpty) return 0;
 
     final completionDates = completions
-        .where((c) => c.isCompleted)
+        .where((c) => c.countsTowardStreak)
         .map((c) => c.completionDate)
         .toSet();
 
@@ -421,5 +421,26 @@ class StreakCalculator {
     }
 
     return result;
+  }
+
+  /// Tallies Streak Freeze / Skip pattern reasons sorted by frequency descending.
+  static List<({String reason, int count})> summarizeFreezePatterns(
+    List<HabitCompletion> completions,
+  ) {
+    final counts = <String, int>{};
+    final bracketPattern = RegExp(r'^\[Freeze Reason:\s*([^\]]+)\]', caseSensitive: false);
+    for (final c in completions) {
+      if (!c.isFrozen) continue;
+      final raw = (c.notes ?? '').trim();
+      final match = bracketPattern.firstMatch(raw);
+      final normalized = match != null ? match.group(1)!.trim() : raw;
+      final label = normalized.isEmpty || normalized == 'Streak Shield active'
+          ? 'General Shield'
+          : normalized;
+      counts[label] = (counts[label] ?? 0) + 1;
+    }
+    final list = counts.entries.map((e) => (reason: e.key, count: e.value)).toList()
+      ..sort((a, b) => b.count.compareTo(a.count));
+    return list;
   }
 }

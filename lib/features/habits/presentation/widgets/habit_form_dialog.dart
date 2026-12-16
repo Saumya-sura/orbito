@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 import '../../../../core/theme/color_palette.dart';
 import '../../../../shared/models/common_enums.dart';
+import '../../../../shared/widgets/android_item_reminder_section.dart';
+import '../../../../shared/widgets/attachment_research_section.dart';
 import '../../../../shared/widgets/day_part_badge.dart';
 import '../../domain/models/habit.dart';
 
@@ -16,6 +18,7 @@ class HabitFormDialog extends StatefulWidget {
 }
 
 class _HabitFormDialogState extends State<HabitFormDialog> {
+  late final String _habitId = widget.habit?.id ?? const Uuid().v4();
   final _titleController = TextEditingController();
   final _descController = TextEditingController();
   String _category = 'Health';
@@ -24,6 +27,11 @@ class _HabitFormDialogState extends State<HabitFormDialog> {
   final List<int> _selectedDays = [1, 2, 3, 4, 5, 6, 7];
   int _targetValue = 1;
   String _targetUnit = 'times';
+  Priority _priority = Priority.medium;
+  TaskStatus _status = TaskStatus.notStarted;
+  int _pomodoroMinutes = 25;
+  List<EmbeddedAttachment> _attachments = [];
+  List<String> _connectedNoteIds = [];
 
   final List<String> _categories = [
     'Health',
@@ -48,6 +56,11 @@ class _HabitFormDialogState extends State<HabitFormDialog> {
       _selectedDays.addAll(h.scheduledDays);
       _targetValue = h.targetValue;
       _targetUnit = h.targetUnit;
+      _priority = h.priority;
+      _status = h.status;
+      _pomodoroMinutes = h.pomodoroMinutes;
+      _attachments = List<EmbeddedAttachment>.from(h.attachments);
+      _connectedNoteIds = List<String>.from(h.connectedNoteIds);
     } else if (widget.initialDayPart != null) {
       _dayPart = widget.initialDayPart!;
     }
@@ -65,7 +78,7 @@ class _HabitFormDialogState extends State<HabitFormDialog> {
     if (title.isEmpty) return;
 
     final habit = Habit(
-      id: widget.habit?.id ?? const Uuid().v4(),
+      id: _habitId,
       title: title,
       description: _descController.text.trim().isEmpty ? null : _descController.text.trim(),
       iconName: _dayPart.habitIconKey,
@@ -75,6 +88,12 @@ class _HabitFormDialogState extends State<HabitFormDialog> {
       scheduledDays: _selectedDays,
       targetValue: _targetValue,
       targetUnit: _targetUnit,
+      priority: _priority,
+      status: _status,
+      pomodoroMinutes: _pomodoroMinutes,
+      attachments: _attachments,
+      connectedNoteIds: _connectedNoteIds,
+      stackOrder: widget.habit?.stackOrder ?? 0,
       startDate: widget.habit?.startDate ?? DateTime.now(),
       isActive: widget.habit?.isActive ?? true,
       createdAt: widget.habit?.createdAt ?? DateTime.now(),
@@ -171,6 +190,7 @@ class _HabitFormDialogState extends State<HabitFormDialog> {
               const SizedBox(height: 6),
               DropdownButtonFormField<FrequencyType>(
                 value: _frequencyType,
+                isExpanded: true,
                 decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
                 items: FrequencyType.values.map((f) {
                   return DropdownMenuItem(value: f, child: Text(f.displayName));
@@ -214,6 +234,87 @@ class _HabitFormDialogState extends State<HabitFormDialog> {
                   }).toList(),
                 ),
               ],
+              const SizedBox(height: 14),
+
+              // Priority & Workflow Status
+              const Text('Priority', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: Priority.values
+                    .map(
+                      (p) => ChoiceChip(
+                        label: Text(p.displayName, style: const TextStyle(fontSize: 11)),
+                        selected: _priority == p,
+                        onSelected: (sel) {
+                          if (sel) setState(() => _priority = p);
+                        },
+                      ),
+                    )
+                    .toList(),
+              ),
+              const SizedBox(height: 12),
+
+              const Text('Status', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  TaskStatus.notStarted,
+                  TaskStatus.inProgress,
+                  TaskStatus.blocked,
+                ]
+                    .map(
+                      (st) => ChoiceChip(
+                        label: Text(st.displayName, style: const TextStyle(fontSize: 11)),
+                        selected: _status == st,
+                        onSelected: (sel) {
+                          if (sel) setState(() => _status = st);
+                        },
+                      ),
+                    )
+                    .toList(),
+              ),
+              const SizedBox(height: 12),
+
+              const Text('Optional Pomodoro Timer', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [15, 25, 45, 60]
+                    .map(
+                      (mins) => ChoiceChip(
+                        label: Text('${mins}m', style: const TextStyle(fontSize: 11)),
+                        selected: _pomodoroMinutes == mins,
+                        onSelected: (sel) {
+                          if (sel) setState(() => _pomodoroMinutes = mins);
+                        },
+                      ),
+                    )
+                    .toList(),
+              ),
+              const SizedBox(height: 14),
+
+              AndroidItemReminderSection(
+                itemId: _habitId,
+                itemKind: 'habit',
+                resolveTitle: () => _titleController.text.trim().isEmpty
+                    ? (widget.habit?.title ?? 'Habit Check-In')
+                    : _titleController.text.trim(),
+                category: _category,
+                focusMinutes: _pomodoroMinutes,
+              ),
+              const SizedBox(height: 10),
+
+              AttachmentResearchEditor(
+                attachments: _attachments,
+                connectedNoteIds: _connectedNoteIds,
+                onAttachmentsChanged: (next) => setState(() => _attachments = next),
+                onConnectedNotesChanged: (next) => setState(() => _connectedNoteIds = next),
+              ),
             ],
           ),
         ),

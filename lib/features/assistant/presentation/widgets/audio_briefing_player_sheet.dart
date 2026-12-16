@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:orbito/core/theme/color_palette.dart';
-import 'package:orbito/core/services/jarvis_voice_service.dart';
+import 'package:orbito/core/services/voice_speech_service.dart';
 import 'package:orbito/features/assistant/domain/services/voice_briefing_generator.dart';
 
 class AudioBriefingPlayerSheet extends StatefulWidget {
@@ -31,13 +31,13 @@ class _AudioBriefingPlayerSheetState extends State<AudioBriefingPlayerSheet> wit
       duration: const Duration(milliseconds: 800),
     )..repeat(reverse: true);
 
-    JarvisVoiceService().init().then((_) {
+    VoiceSpeechService().init().then((_) {
       if (_isPlaying && mounted) {
-        JarvisVoiceService().speak(widget.script.fullSpeechText);
+        VoiceSpeechService().speak(widget.script.fullSpeechText);
       }
     });
 
-    JarvisVoiceService().onDoneSpeaking = () {
+    VoiceSpeechService().onDoneSpeaking = () {
       if (mounted) {
         setState(() {
           _isPlaying = false;
@@ -49,8 +49,8 @@ class _AudioBriefingPlayerSheetState extends State<AudioBriefingPlayerSheet> wit
 
   @override
   void dispose() {
-    JarvisVoiceService().stop();
-    JarvisVoiceService().onDoneSpeaking = null;
+    VoiceSpeechService().stop();
+    VoiceSpeechService().onDoneSpeaking = null;
     _waveController.dispose();
     super.dispose();
   }
@@ -60,10 +60,10 @@ class _AudioBriefingPlayerSheetState extends State<AudioBriefingPlayerSheet> wit
       _isPlaying = !_isPlaying;
       if (_isPlaying) {
         _waveController.repeat(reverse: true);
-        JarvisVoiceService().speak(widget.script.fullSpeechText);
+        VoiceSpeechService().speak(widget.script.fullSpeechText);
       } else {
         _waveController.stop();
-        JarvisVoiceService().stop();
+        VoiceSpeechService().stop();
       }
     });
   }
@@ -78,7 +78,7 @@ class _AudioBriefingPlayerSheetState extends State<AudioBriefingPlayerSheet> wit
         _playbackSpeed = 1.0;
       }
     });
-    JarvisVoiceService().setSpeechRate(0.5 * _playbackSpeed);
+    VoiceSpeechService().setSpeechRate(0.5 * _playbackSpeed);
   }
 
   @override

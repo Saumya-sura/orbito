@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import '../../../../shared/models/common_enums.dart';
 import '../../domain/models/task_item.dart';
 import '../../domain/models/routine_models.dart';
 
@@ -28,8 +29,31 @@ class PlannerLoaded extends PlannerState {
     this.eveningShutdown,
   });
 
-  List<TaskItem> get topPriorities => tasksForDate.where((t) => t.isTopPriority).take(3).toList();
-  List<TaskItem> get regularTasks => tasksForDate.where((t) => !t.isTopPriority).toList();
+  List<TaskItem> get orderedTasks {
+    final copy = List<TaskItem>.from(tasksForDate);
+    copy.sort(
+      (a, b) => ItemStackSorter.compare(
+        aDone: a.isCompleted,
+        bDone: b.isCompleted,
+        aTop: a.isTopPriority,
+        bTop: b.isTopPriority,
+        aStatus: a.status,
+        bStatus: b.status,
+        aPriority: a.priority,
+        bPriority: b.priority,
+        aStackOrder: a.stackOrder,
+        bStackOrder: b.stackOrder,
+        aCreatedAt: a.createdAt,
+        bCreatedAt: b.createdAt,
+      ),
+    );
+    return copy;
+  }
+
+  List<TaskItem> get topPriorities =>
+      orderedTasks.where((t) => t.isTopPriority).toList();
+  List<TaskItem> get regularTasks =>
+      orderedTasks.where((t) => !t.isTopPriority).toList();
   int get completedCount => tasksForDate.where((t) => t.isCompleted).length;
   int get totalCount => tasksForDate.length;
   double get progress => totalCount > 0 ? (completedCount / totalCount) : 0.0;

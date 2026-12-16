@@ -7,9 +7,10 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <application
-        android:label="orbito"
+        android:label="Orbito"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher">
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -90,17 +91,6 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/orbito_note_widget_info" />
-        </receiver>
-
-        <receiver
-            android:name=".OrbitoJarvisDockWidgetProvider"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/orbito_jarvis_dock_widget_info" />
         </receiver>
 
         <receiver

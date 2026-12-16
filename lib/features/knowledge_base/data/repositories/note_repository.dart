@@ -2,6 +2,7 @@ import '../../../../core/di/service_locator.dart';
 import '../../../../core/network/supabase_service.dart';
 import '../../../../core/storage/local_storage_service.dart';
 import '../../../../core/sync/sync_manager.dart';
+import '../../domain/models/folder.dart';
 import '../../domain/models/note.dart';
 
 class NoteRepository {
@@ -24,6 +25,67 @@ class NoteRepository {
 
   List<Note> getAllNotes() {
     return _storage.getAllNotes().map((m) => Note.fromMap(m)).toList();
+  }
+
+  List<NoteFolder> getAllFolders() {
+    final folders = _storage.getAllFolders().map((m) => NoteFolder.fromMap(m)).toList();
+    folders.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return folders;
+  }
+
+  Future<void> saveFolder(NoteFolder folder) async {
+    final map = Map<String, dynamic>.from(folder.toMap());
+    await _storage.saveFolder(folder.id, map);
+
+    if (_supabase.isInitialized && _supabase.isAuthenticated && _supabase.currentUser != null) {
+      try {
+        map['user_id'] = _supabase.currentUser!.id;
+        await _supabase.client!.from('folders').upsert(map);
+      } catch (_) {
+        await _storage.addToSyncQueue('folder_${folder.id}', {
+          'table': 'folders',
+          'action': 'upsert',
+          'owner_id': _ownerKey,
+          'data': folder.toMap(),
+        });
+      }
+    } else {
+      await _storage.addToSyncQueue('folder_${folder.id}', {
+        'table': 'folders',
+        'action': 'upsert',
+        'owner_id': _ownerKey,
+        'data': folder.toMap(),
+      });
+    }
+    _notifyChanged();
+  }
+
+  Future<void> deleteFolder(String folderId) async {
+    await _storage.deleteFolder(folderId);
+    for (final n in getAllNotes().where((note) => note.folderId == folderId)) {
+      await saveNote(n.copyWith(clearFolderId: true, updatedAt: DateTime.now()));
+    }
+
+    if (_supabase.isInitialized && _supabase.isAuthenticated) {
+      try {
+        await _supabase.client!.from('folders').delete().eq('id', folderId);
+      } catch (_) {
+        await _storage.addToSyncQueue('folder_del_$folderId', {
+          'table': 'folders',
+          'action': 'delete',
+          'owner_id': _ownerKey,
+          'id': folderId,
+        });
+      }
+    } else {
+      await _storage.addToSyncQueue('folder_del_$folderId', {
+        'table': 'folders',
+        'action': 'delete',
+        'owner_id': _ownerKey,
+        'id': folderId,
+      });
+    }
+    _notifyChanged();
   }
 
   Note? getNoteById(String id) {

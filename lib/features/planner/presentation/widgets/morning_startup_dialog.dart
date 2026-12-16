@@ -12,6 +12,7 @@ class MorningStartupDialog extends StatefulWidget {
   final List<TaskItem> todayTasks;
   final Function(String taskId, String newDate) onReschedule;
   final Function(TaskItem updatedTask)? onUpdateTask;
+  final Function(String taskId)? onDropTask;
   final Function(MorningStartup startup) onComplete;
 
   const MorningStartupDialog({
@@ -20,6 +21,7 @@ class MorningStartupDialog extends StatefulWidget {
     required this.todayTasks,
     required this.onReschedule,
     this.onUpdateTask,
+    this.onDropTask,
     required this.onComplete,
   });
 
@@ -175,13 +177,43 @@ class _MorningStartupDialogState extends State<MorningStartupDialog> {
 
   Widget _buildStepContent(Color primaryColor) {
     if (_currentStep == 0) {
-      // Step 1: Yesterday's triage
+      // Step 1: Yesterday's triage with Rollover Swipes + Bulk Actions
+      final todayStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      final tomorrowStr =
+          DateFormat('yyyy-MM-dd').format(DateTime.now().add(const Duration(days: 1)));
+
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Unfinished Tasks from Yesterday', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 4),
-          const Text('Decide whether to move them to today or let them go.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+          Row(
+            children: [
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Unfinished Tasks from Yesterday', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                    SizedBox(height: 4),
+                    Text('Swipe right for Today, left to Drop, or roll all at once.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                  ],
+                ),
+              ),
+              if (_yesterdayTasks.isNotEmpty)
+                TextButton.icon(
+                  onPressed: () {
+                    final moving = List<TaskItem>.from(_yesterdayTasks);
+                    for (final t in moving) {
+                      widget.onReschedule(t.id, todayStr);
+                    }
+                    setState(() {
+                      _todayTasks.addAll(moving.map((t) => t.copyWith(plannedDate: todayStr)));
+                      _yesterdayTasks.clear();
+                    });
+                  },
+                  icon: Icon(Icons.bolt_rounded, size: 16, color: primaryColor),
+                  label: const Text('Roll All Today', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                ),
+            ],
+          ),
           const SizedBox(height: 16),
           if (_yesterdayTasks.isEmpty)
             const Expanded(
@@ -195,22 +227,108 @@ class _MorningStartupDialogState extends State<MorningStartupDialog> {
                 itemCount: _yesterdayTasks.length,
                 itemBuilder: (ctx, idx) {
                   final task = _yesterdayTasks[idx];
-                  return Card(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    child: ListTile(
-                      title: Text(task.title),
-                      subtitle: Text('${task.estimatedDurationMinutes}m • ${task.priority.displayName}'),
-                      trailing: ElevatedButton(
-                        style: ElevatedButton.styleFrom(backgroundColor: primaryColor, foregroundColor: Colors.white),
-                        onPressed: () {
-                          final todayStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
-                          widget.onReschedule(task.id, todayStr);
-                          setState(() {
-                            _yesterdayTasks.removeAt(idx);
-                            _todayTasks.add(task.copyWith(plannedDate: todayStr));
-                          });
-                        },
-                        child: const Text('Move to Today', style: TextStyle(fontSize: 11)),
+                  return Dismissible(
+                    key: ValueKey('rollover_${task.id}'),
+                    background: Container(
+                      alignment: Alignment.centerLeft,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        color: primaryColor.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.today_rounded, size: 18, color: primaryColor),
+                          const SizedBox(width: 6),
+                          Text('Move to Today', style: TextStyle(color: primaryColor, fontWeight: FontWeight.bold, fontSize: 12)),
+                        ],
+                      ),
+                    ),
+                    secondaryBackground: Container(
+                      alignment: Alignment.centerRight,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.redAccent.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          Text('Drop Task', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold, fontSize: 12)),
+                          SizedBox(width: 6),
+                          Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
+                        ],
+                      ),
+                    ),
+                    onDismissed: (dir) {
+                      setState(() => _yesterdayTasks.removeAt(idx));
+                      if (dir == DismissDirection.startToEnd) {
+                        widget.onReschedule(task.id, todayStr);
+                        setState(() => _todayTasks.add(task.copyWith(plannedDate: todayStr)));
+                      } else {
+                        widget.onDropTask?.call(task.id);
+                      }
+                    },
+                    child: Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(task.title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                            const SizedBox(height: 2),
+                            Text('${task.estimatedDurationMinutes}m • ${task.priority.displayName}', style: const TextStyle(fontSize: 11.5, color: Colors.grey)),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              children: [
+                                ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: primaryColor,
+                                    foregroundColor: Colors.white,
+                                    minimumSize: Size.zero,
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                  ),
+                                  onPressed: () {
+                                    widget.onReschedule(task.id, todayStr);
+                                    setState(() {
+                                      _yesterdayTasks.removeAt(idx);
+                                      _todayTasks.add(task.copyWith(plannedDate: todayStr));
+                                    });
+                                  },
+                                  child: const Text('Today', style: TextStyle(fontSize: 11)),
+                                ),
+                                OutlinedButton(
+                                  style: OutlinedButton.styleFrom(
+                                    minimumSize: Size.zero,
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                  ),
+                                  onPressed: () {
+                                    widget.onReschedule(task.id, tomorrowStr);
+                                    setState(() => _yesterdayTasks.removeAt(idx));
+                                  },
+                                  child: const Text('Tomorrow', style: TextStyle(fontSize: 11)),
+                                ),
+                                if (widget.onDropTask != null)
+                                  TextButton(
+                                    style: TextButton.styleFrom(
+                                      minimumSize: Size.zero,
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                      foregroundColor: Colors.redAccent,
+                                    ),
+                                    onPressed: () {
+                                      widget.onDropTask!.call(task.id);
+                                      setState(() => _yesterdayTasks.removeAt(idx));
+                                    },
+                                    child: const Text('Drop', style: TextStyle(fontSize: 11)),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   );

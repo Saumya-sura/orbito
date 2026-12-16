@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/theme/color_palette.dart';
+import '../../../../shared/widgets/attachment_research_section.dart';
 import '../../../../shared/widgets/calm_card.dart';
+import '../../../../shared/widgets/priority_chip.dart';
 import '../../../../shared/widgets/section_header.dart';
 import '../cubit/habits_state.dart';
 import '../widgets/habit_form_dialog.dart';
@@ -171,7 +174,42 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
+
+          // Priority, Workflow Status, Optional Pomodoro & Embedded Research Card
+          CalmCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    PriorityChip(priority: habit.priority),
+                    ItemStatusChip(status: habit.status),
+                    ActionChip(
+                      avatar: Icon(Icons.timer_outlined, size: 15, color: primaryColor),
+                      label: Text('Start ${habit.pomodoroMinutes}m Pomodoro'),
+                      onPressed: () {
+                        final encoded = Uri.encodeComponent(habit.title);
+                        context.go('/focus?mode=pomodoro&title=$encoded&minutes=${habit.pomodoroMinutes}');
+                      },
+                    ),
+                  ],
+                ),
+                if (habit.attachments.isNotEmpty || habit.connectedNoteIds.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  EmbeddedAttachmentsStrip(
+                    attachments: habit.attachments,
+                    connectedNoteIds: habit.connectedNoteIds,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
 
           // Heatmap Card
           CalmCard(

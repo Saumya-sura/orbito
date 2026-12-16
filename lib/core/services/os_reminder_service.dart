@@ -102,6 +102,8 @@ class OsReminderService {
     required bool isCountdown,
     required int targetEpochMs,
     required int remainingSecs,
+    int phaseStartEpochMs = 0,
+    String modeLabel = 'Focus',
   }) async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     try {
@@ -111,7 +113,71 @@ class OsReminderService {
         'isCountdown': isCountdown,
         'targetEpochMs': targetEpochMs,
         'remainingSecs': remainingSecs,
+        'phaseStartEpochMs': phaseStartEpochMs,
+        'modeLabel': modeLabel,
       });
+    } catch (_) {}
+  }
+
+  /// Schedules an actionable Android reminder for a Task or Habit
+  /// exposing inline `Mark Done`, `Snooze 30m`, and `25m Focus` actions.
+  static Future<void> scheduleItemReminder({
+    required String itemId,
+    required String itemKind, // 'task' or 'habit'
+    required String title,
+    required DateTime triggerAt,
+    String? category,
+    int focusMinutes = 25,
+  }) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (triggerAt.isBefore(DateTime.now().add(const Duration(seconds: 2)))) return;
+    final cleanKind = itemKind == 'habit' ? 'habit' : 'task';
+    final id = 10000 + (('item_${cleanKind}_$itemId').hashCode & 0x03FFFFFF);
+    final route = cleanKind == 'habit'
+        ? 'orbito://habits'
+        : 'orbito://focus?mode=pomodoro&taskId=${Uri.encodeComponent(itemId)}&title=${Uri.encodeComponent(title)}&minutes=$focusMinutes';
+    try {
+      await _channel.invokeMethod('scheduleReminder', {
+        'id': id,
+        'triggerAtEpochMs': triggerAt.millisecondsSinceEpoch,
+        'title': title,
+        'body': cleanKind == 'habit'
+            ? 'Time for your daily habit${category != null ? ' • $category' : ''}. Tap Mark Done or launch Focus.'
+            : 'Scheduled task reminder${category != null ? ' • $category' : ''}. Mark Done, Snooze 30m, or start ${focusMinutes}m Focus.',
+        'routeUri': route,
+        'repeatingDaily': false,
+        'actionType': '${cleanKind}_reminder',
+        'itemId': itemId,
+        'itemKind': cleanKind,
+        'focusMinutes': focusMinutes,
+      });
+    } catch (_) {}
+  }
+
+  /// Immediately fires a sample actionable Android reminder (`Mark Done / Snooze 30m / 25m Focus`)
+  /// so notification shade and lock-screen action buttons can be verified immediately.
+  static Future<void> triggerTestInteractiveReminder({
+    String title = 'Orbito Task Reminder',
+    String body = 'Interactive actions ready: Mark Done, Snooze 30m, or start 25m Focus.',
+  }) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await _channel.invokeMethod('triggerTestInteractiveReminder', {
+        'title': title,
+        'body': body,
+      });
+    } catch (_) {}
+  }
+
+  static Future<void> cancelItemReminder({
+    required String itemId,
+    required String itemKind,
+  }) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    final cleanKind = itemKind == 'habit' ? 'habit' : 'task';
+    final id = 10000 + (('item_${cleanKind}_$itemId').hashCode & 0x03FFFFFF);
+    try {
+      await _channel.invokeMethod('cancelReminder', {'id': id});
     } catch (_) {}
   }
 

@@ -13,32 +13,26 @@ class OrbitoReadinessWidgetProvider : HomeWidgetProvider() {
         appWidgetIds: IntArray,
         widgetData: SharedPreferences
     ) {
-        for (appWidgetId in appWidgetIds) {
-            val views = RemoteViews(context.packageName, R.layout.orbito_readiness_widget).apply {
-                val score = widgetData.getString("readiness_score_text", "100%")
-                val status = widgetData.getString("readiness_status_text", "READY")
-                val nextAction = widgetData.getString("readiness_next_action", "Tap to plan today's focus")
-                val breakdown = widgetData.getString("readiness_breakdown_text", "Tasks 0/0 • Habits 0/0 • Focus 0m")
+        val score = OrbitoWidgetSafe.readString(widgetData, "readiness_score_text", "100%")
+        val status = OrbitoWidgetSafe.readString(widgetData, "readiness_status_text", "READY")
+        val nextAction = OrbitoWidgetSafe.readString(widgetData, "readiness_next_action", "Tap to plan today's focus")
+        val breakdown = OrbitoWidgetSafe.readString(widgetData, "readiness_breakdown_text", "Tasks 0/0 • Habits 0/0 • Focus 0m")
 
+        OrbitoWidgetSafe.updateIdsSafely("Readiness", appWidgetIds) { appWidgetId ->
+            val views = RemoteViews(context.packageName, R.layout.orbito_readiness_widget).apply {
                 setTextViewText(R.id.widget_readiness_score, score)
                 setTextViewText(R.id.widget_readiness_status, status)
                 setTextViewText(R.id.widget_readiness_next_action, nextAction)
                 setTextViewText(R.id.widget_readiness_breakdown, breakdown)
 
-                setOnClickPendingIntent(
-                    R.id.widget_readiness_container,
-                    OrbitoWidgetIntents.activity(context, "orbito://action/open")
-                )
+                OrbitoWidgetIntents.activity(context, "orbito://action/open")
+                    ?.let { setOnClickPendingIntent(R.id.widget_readiness_container, it) }
 
-                setOnClickPendingIntent(
-                    R.id.widget_readiness_jarvis_btn,
-                    OrbitoWidgetIntents.activity(context, "orbito://jarvis?listen=true")
-                )
+                OrbitoWidgetIntents.activity(context, "orbito://focus")
+                    ?.let { setOnClickPendingIntent(R.id.widget_readiness_focus_btn, it) }
 
-                setOnClickPendingIntent(
-                    R.id.widget_readiness_refresh,
-                    OrbitoWidgetIntents.background(context, "orbito://bg/refresh")
-                )
+                OrbitoWidgetIntents.background(context, "orbito://bg/refresh")
+                    ?.let { setOnClickPendingIntent(R.id.widget_readiness_refresh, it) }
             }
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }

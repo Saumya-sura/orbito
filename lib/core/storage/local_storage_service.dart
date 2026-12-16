@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
@@ -7,6 +8,7 @@ class LocalStorageService {
   static const String tasksBoxName = 'orbito_tasks';
   static const String goalsBoxName = 'orbito_goals';
   static const String notesBoxName = 'orbito_notes';
+  static const String foldersBoxName = 'orbito_folders';
   static const String routinesBoxName = 'orbito_routines';
   static const String aiReportsBoxName = 'orbito_ai_reports';
   static const String focusSessionsBoxName = 'orbito_focus_sessions';
@@ -18,13 +20,14 @@ class LocalStorageService {
   late Box<Map> _tasksBox;
   late Box<Map> _goalsBox;
   late Box<Map> _notesBox;
+  late Box<Map> _foldersBox;
   late Box<Map> _routinesBox;
   late Box<Map> _aiReportsBox;
   late Box<Map> _focusSessionsBox;
   late Box<Map> _syncQueueBox;
   late Box _preferencesBox;
 
-  final Map<String, Future<void>> _writeLocks = {};
+  final Map<String, ({Future<void> future, Zone zone})> _writeLocks = {};
 
   /// Serializes write operations per Hive box so rapid/concurrent IndexedDB
   /// `readwrite` transactions on Web cannot overlap or leak unhandled errors.
@@ -32,11 +35,15 @@ class LocalStorageService {
     String boxName,
     Future<void> Function() action,
   ) {
-    final prev = _writeLocks[boxName] ?? Future<void>.value();
+    final currentZone = Zone.current;
+    final existing = _writeLocks[boxName];
+    final prev = (existing != null && identical(existing.zone, currentZone))
+        ? existing.future
+        : Future<void>.value();
     final next = prev.catchError((_) {}).then((_) => action()).catchError((Object e) {
       debugPrint('LocalStorageService write warning [$boxName]: $e');
     });
-    _writeLocks[boxName] = next;
+    _writeLocks[boxName] = (future: next, zone: currentZone);
     return next;
   }
 
@@ -97,6 +104,7 @@ class LocalStorageService {
     _tasksBox = await Hive.openBox<Map>(tasksBoxName);
     _goalsBox = await Hive.openBox<Map>(goalsBoxName);
     _notesBox = await Hive.openBox<Map>(notesBoxName);
+    _foldersBox = await Hive.openBox<Map>(foldersBoxName);
     _routinesBox = await Hive.openBox<Map>(routinesBoxName);
     _aiReportsBox = await Hive.openBox<Map>(aiReportsBoxName);
     _focusSessionsBox = await Hive.openBox<Map>(focusSessionsBoxName);
@@ -134,6 +142,7 @@ class LocalStorageService {
         if (_tasksBox.isOpen) _tasksBox.close(),
         if (_goalsBox.isOpen) _goalsBox.close(),
         if (_notesBox.isOpen) _notesBox.close(),
+        if (_foldersBox.isOpen) _foldersBox.close(),
         if (_routinesBox.isOpen) _routinesBox.close(),
         if (_aiReportsBox.isOpen) _aiReportsBox.close(),
         if (_focusSessionsBox.isOpen) _focusSessionsBox.close(),
@@ -145,6 +154,7 @@ class LocalStorageService {
       _tasksBox = await Hive.openBox<Map>(tasksBoxName);
       _goalsBox = await Hive.openBox<Map>(goalsBoxName);
       _notesBox = await Hive.openBox<Map>(notesBoxName);
+      _foldersBox = await Hive.openBox<Map>(foldersBoxName);
       _routinesBox = await Hive.openBox<Map>(routinesBoxName);
       _aiReportsBox = await Hive.openBox<Map>(aiReportsBoxName);
       _focusSessionsBox = await Hive.openBox<Map>(focusSessionsBoxName);
@@ -228,6 +238,10 @@ class LocalStorageService {
     return _readBoxMaps(_tasksBox);
   }
 
+  Map<String, dynamic>? getTask(String id) {
+    return _safeMap(_tasksBox.get(id));
+  }
+
   List<Map<String, dynamic>> getTasksForDate(String date) {
     return _readBoxMaps(_tasksBox, where: (e) => e['planned_date']?.toString() == date);
   }
@@ -283,6 +297,22 @@ class LocalStorageService {
 
   Future<void> purgeNote(String id) {
     return _serializedWrite(notesBoxName, () => _notesBox.delete(id));
+  }
+
+  // --- Note Folders ---
+  List<Map<String, dynamic>> getAllFolders() {
+    return _readBoxMaps(_foldersBox);
+  }
+
+  Future<void> saveFolder(String id, Map<String, dynamic> data) {
+    return _serializedWrite(
+      foldersBoxName,
+      () => _foldersBox.put(id, Map<String, dynamic>.from(data)),
+    );
+  }
+
+  Future<void> deleteFolder(String id) {
+    return _serializedWrite(foldersBoxName, () => _foldersBox.delete(id));
   }
 
   Future<void> deleteCompletionById(String id) {
@@ -425,6 +455,55 @@ class LocalStorageService {
     return _serializedWrite(preferencesBoxName, () => _preferencesBox.delete(key));
   }
 
+  static const String _taskRecurrencePrefKey = 'task_recurrence_rules_v1';
+
+  Map<String, String> getTaskRecurrenceRules() {
+    final raw = getPreference(_taskRecurrencePrefKey);
+    if (raw is Map) {
+      return raw.map((k, v) => MapEntry(k.toString(), v.toString()));
+    }
+    return {};
+  }
+
+  String? getTaskRecurrence(String taskId) {
+    final map = getTaskRecurrenceRules();
+    return map[taskId];
+  }
+
+  Future<void> setTaskRecurrence(String taskId, String? rule) async {
+    final map = getTaskRecurrenceRules();
+    if (rule == null || rule.trim().isEmpty || rule == 'none') {
+      map.remove(taskId);
+    } else {
+      map[taskId] = rule.trim().toLowerCase();
+    }
+    await setPreference(_taskRecurrencePrefKey, map);
+  }
+
+  static const String _dayBlueprintsPrefKey = 'planner_day_blueprints_v1';
+
+  List<Map<String, dynamic>> getDayBlueprints() {
+    final raw = getPreference(_dayBlueprintsPrefKey);
+    if (raw is List) {
+      return raw.map((e) => _safeMap(e)).whereType<Map<String, dynamic>>().toList();
+    }
+    return [];
+  }
+
+  Future<void> saveDayBlueprint(Map<String, dynamic> blueprint) async {
+    final list = getDayBlueprints();
+    final id = blueprint['id']?.toString() ?? '';
+    list.removeWhere((b) => b['id']?.toString() == id);
+    list.add(Map<String, dynamic>.from(blueprint));
+    await setPreference(_dayBlueprintsPrefKey, list);
+  }
+
+  Future<void> deleteDayBlueprint(String blueprintId) async {
+    final list = getDayBlueprints();
+    list.removeWhere((b) => b['id']?.toString() == blueprintId);
+    await setPreference(_dayBlueprintsPrefKey, list);
+  }
+
   /// Clears all account-owned entities & pending queue for strict multi-account isolation
   Future<void> clearAllUserData() async {
     await Future.wait([
@@ -433,6 +512,7 @@ class LocalStorageService {
       _serializedWrite(tasksBoxName, () => _tasksBox.clear()),
       _serializedWrite(goalsBoxName, () => _goalsBox.clear()),
       _serializedWrite(notesBoxName, () => _notesBox.clear()),
+      _serializedWrite(foldersBoxName, () => _foldersBox.clear()),
       _serializedWrite(routinesBoxName, () => _routinesBox.clear()),
       _serializedWrite(aiReportsBoxName, () => _aiReportsBox.clear()),
       _serializedWrite(focusSessionsBoxName, () => _focusSessionsBox.clear()),

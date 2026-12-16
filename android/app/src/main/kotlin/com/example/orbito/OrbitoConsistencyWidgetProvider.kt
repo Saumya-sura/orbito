@@ -13,33 +13,30 @@ class OrbitoConsistencyWidgetProvider : HomeWidgetProvider() {
         appWidgetIds: IntArray,
         widgetData: SharedPreferences
     ) {
-        for (appWidgetId in appWidgetIds) {
-            val views = RemoteViews(context.packageName, R.layout.orbito_consistency_widget).apply {
-                val streakText = widgetData.getString("streak_count_text", "0 DAYS STREAK")
-                val summaryText = widgetData.getString("consistency_summary", "0 of 7 days completed this week")
+        val streakText = OrbitoWidgetSafe.readString(widgetData, "streak_count_text", "0 DAYS STREAK")
+        val summaryText = OrbitoWidgetSafe.readString(widgetData, "consistency_summary", "0 of 7 days completed this week")
+        val dotIds = intArrayOf(
+            R.id.dot_day_1,
+            R.id.dot_day_2,
+            R.id.dot_day_3,
+            R.id.dot_day_4,
+            R.id.dot_day_5,
+            R.id.dot_day_6,
+            R.id.dot_day_7
+        )
 
+        OrbitoWidgetSafe.updateIdsSafely("Consistency", appWidgetIds) { appWidgetId ->
+            val views = RemoteViews(context.packageName, R.layout.orbito_consistency_widget).apply {
                 setTextViewText(R.id.widget_streak_count, streakText)
                 setTextViewText(R.id.widget_consistency_summary, summaryText)
 
-                val dotIds = intArrayOf(
-                    R.id.dot_day_1,
-                    R.id.dot_day_2,
-                    R.id.dot_day_3,
-                    R.id.dot_day_4,
-                    R.id.dot_day_5,
-                    R.id.dot_day_6,
-                    R.id.dot_day_7
-                )
-
                 for (i in 0..6) {
-                    val isDone = widgetData.getBoolean("consistency_day_${i + 1}", false)
+                    val isDone = OrbitoWidgetSafe.readBoolean(widgetData, "consistency_day_${i + 1}", false)
                     setTextViewText(dotIds[i], if (isDone) "●" else "○")
                 }
 
-                setOnClickPendingIntent(
-                    R.id.widget_consistency_container,
-                    OrbitoWidgetIntents.activity(context, "orbito://habits")
-                )
+                OrbitoWidgetIntents.activity(context, "orbito://habits")
+                    ?.let { setOnClickPendingIntent(R.id.widget_consistency_container, it) }
             }
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }

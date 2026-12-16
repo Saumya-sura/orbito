@@ -1,10 +1,14 @@
 import 'package:equatable/equatable.dart';
+import '../../../../shared/models/common_enums.dart';
 import '../../domain/models/habit.dart';
 import '../../domain/models/habit_completion.dart';
 
 class HabitWithStats extends Equatable {
   final Habit habit;
   final bool isCompletedToday;
+  final bool isFrozenToday;
+  final int shieldsRemaining;
+  final String? todayJournalNote;
   final int currentStreak;
   final int longestStreak;
   final double completionRate;
@@ -13,6 +17,9 @@ class HabitWithStats extends Equatable {
   const HabitWithStats({
     required this.habit,
     required this.isCompletedToday,
+    this.isFrozenToday = false,
+    this.shieldsRemaining = 2,
+    this.todayJournalNote,
     required this.currentStreak,
     required this.longestStreak,
     required this.completionRate,
@@ -23,6 +30,9 @@ class HabitWithStats extends Equatable {
   List<Object?> get props => [
         habit,
         isCompletedToday,
+        isFrozenToday,
+        shieldsRemaining,
+        todayJournalNote,
         currentStreak,
         longestStreak,
         completionRate,
@@ -59,8 +69,29 @@ class HabitsLoaded extends HabitsState {
   }
 
   List<HabitWithStats> get filteredHabits {
-    if (selectedCategory == 'All') return habitsWithStats;
-    return habitsWithStats.where((h) => h.habit.category == selectedCategory).toList();
+    final list = selectedCategory == 'All'
+        ? List<HabitWithStats>.from(habitsWithStats)
+        : habitsWithStats.where((h) => h.habit.category == selectedCategory).toList();
+    list.sort((a, b) {
+      final doneCmp = ItemStackSorter.compare(
+        aDone: a.isCompletedToday,
+        bDone: b.isCompletedToday,
+        aTop: !a.isFrozenToday && (a.habit.priority == Priority.urgent || a.habit.priority == Priority.high),
+        bTop: !b.isFrozenToday && (b.habit.priority == Priority.urgent || b.habit.priority == Priority.high),
+        aStatus: a.habit.status,
+        bStatus: b.habit.status,
+        aPriority: a.habit.priority,
+        bPriority: b.habit.priority,
+        aStackOrder: a.habit.stackOrder,
+        bStackOrder: b.habit.stackOrder,
+        aCreatedAt: a.habit.createdAt,
+        bCreatedAt: b.habit.createdAt,
+      );
+      if (doneCmp != 0) return doneCmp;
+      if (a.isFrozenToday != b.isFrozenToday) return a.isFrozenToday ? 1 : -1;
+      return 0;
+    });
+    return list;
   }
 
   int get totalCompletedToday => habitsWithStats.where((h) => h.isCompletedToday).length;

@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.view.Gravity
-import android.view.Window
 import android.widget.LinearLayout
 import android.widget.TextView
 import es.antonborri.home_widget.HomeWidgetPlugin
@@ -22,10 +21,17 @@ class OrbitoWidgetConfigureActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        requestWindowFeature(Window.FEATURE_NO_TITLE)
-        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        try {
+            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        } catch (_: Throwable) {
+        }
         setResult(RESULT_CANCELED)
-        setContentView(R.layout.activity_widget_configure)
+        try {
+            setContentView(R.layout.activity_widget_configure)
+        } catch (_: Throwable) {
+            finish()
+            return
+        }
 
         appWidgetId = intent?.extras?.getInt(
             AppWidgetManager.EXTRA_APPWIDGET_ID,
@@ -38,7 +44,11 @@ class OrbitoWidgetConfigureActivity : Activity() {
         }
 
         val awm = AppWidgetManager.getInstance(this)
-        val info = awm.getAppWidgetInfo(appWidgetId)
+        val info = try {
+            awm.getAppWidgetInfo(appWidgetId)
+        } catch (_: Throwable) {
+            null
+        }
         val providerClassName = info?.provider?.shortClassName ?: ""
 
         val titleView = findViewById<TextView>(R.id.configure_title)
@@ -56,7 +66,7 @@ class OrbitoWidgetConfigureActivity : Activity() {
                 OrbitoNoteWidgetProvider().onUpdate(this, awm, intArrayOf(appWidgetId), data)
                 finishWithResult()
             }
-            val rawCatalog = data.getString("notes_catalog_json", "[]") ?: "[]"
+            val rawCatalog = OrbitoWidgetSafe.readString(data, "notes_catalog_json", "[]")
             try {
                 val arr = JSONArray(rawCatalog)
                 for (i in 0 until arr.length()) {

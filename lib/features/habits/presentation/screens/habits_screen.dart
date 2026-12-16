@@ -6,8 +6,12 @@ import '../../../../core/di/service_locator.dart';
 import '../../../../core/sync/sync_manager.dart';
 import '../../../../core/theme/color_palette.dart';
 import '../../../../shared/models/common_enums.dart';
+import '../../../../shared/widgets/calm_card.dart';
+import '../../../../shared/widgets/orbito_ambient_canvas.dart';
 import '../../../../shared/widgets/day_part_badge.dart';
+import '../../../../shared/widgets/priority_chip.dart';
 import '../../data/repositories/habit_repository.dart';
+import '../../domain/models/habit.dart';
 import '../../domain/models/habit_completion.dart';
 import '../cubit/habits_cubit.dart';
 import '../cubit/habits_state.dart';
@@ -76,6 +80,11 @@ class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderState
     }
   }
 
+  void _focusHabit(Habit habit) {
+    final encodedTitle = Uri.encodeComponent(habit.title);
+    context.go('/focus?mode=pomodoro&title=$encodedTitle&minutes=${habit.pomodoroMinutes}');
+  }
+
   Future<void> _completeStack(
     BuildContext context,
     List<HabitWithStats> items,
@@ -88,6 +97,85 @@ class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderState
     }
   }
 
+  Future<void> _showMicroJournalDialog(
+    BuildContext context,
+    HabitWithStats hws,
+    String dateStr,
+  ) async {
+    final ctrl = TextEditingController(text: hws.todayJournalNote ?? '');
+    final cubit = context.read<HabitsCubit>();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Log "${hws.habit.title}"', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLines: 3,
+          minLines: 2,
+          decoration: const InputDecoration(
+            hintText: '1-line reflection (saved to your Knowledge Base Habit Log)...',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Complete & Save Note')),
+        ],
+      ),
+    );
+    final entry = ctrl.text.trim();
+    ctrl.dispose();
+    if (ok == true) {
+      await cubit.logMicroJournal(hws.habit, dateStr, entry);
+    }
+  }
+
+  Future<void> _showFreezeReasonDialog(
+    BuildContext context,
+    HabitWithStats hws,
+    String dateStr,
+  ) async {
+    final cubit = context.read<HabitsCubit>();
+    const reasons = ['Travel', 'Low Energy', 'Overbooked', 'Recovery', 'Health'];
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Apply Streak Shield', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Protect "${hws.habit.title}" streak (${hws.shieldsRemaining} shields left this month). Pick why:',
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: reasons
+                  .map(
+                    (r) => ActionChip(
+                      avatar: const Icon(Icons.shield_outlined, size: 14, color: Color(0xFFD4A253)),
+                      label: Text(r, style: const TextStyle(fontSize: 12)),
+                      onPressed: () => Navigator.of(ctx).pop(r),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+        ],
+      ),
+    );
+    if (chosen != null) {
+      await cubit.freezeHabitForDate(hws.habit.id, dateStr, reason: chosen);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -96,6 +184,7 @@ class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderState
     final isMobile = MediaQuery.sizeOf(context).width < 800;
 
     return Scaffold(
+      backgroundColor: context.orbitoScaffoldBg,
       appBar: AppBar(
         title: const Text('Habits & Consistency'),
         bottom: TabBar(
@@ -201,6 +290,74 @@ class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderState
                       ),
                     ),
                     const SizedBox(height: 16),
+
+                    // Priority Habit Stack (High / Urgent remaining habits stacked first)
+                    ...() {
+                      final priorityPending = habits
+                          .where((h) =>
+                              !h.isCompletedToday &&
+                              (h.habit.priority == Priority.urgent ||
+                                  h.habit.priority == Priority.high))
+                          .take(5)
+                          .toList();
+                      if (priorityPending.isEmpty) return <Widget>[];
+                      return <Widget>[
+                        CalmCard(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(Icons.layers_rounded, size: 15, color: primaryColor),
+                                  const SizedBox(width: 6),
+                                  const Expanded(
+                                    child: Text(
+                                      'PRIORITY HABITS STACK (REMAINING FIRST)',
+                                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.9),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${priorityPending.length} queued',
+                                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: primaryColor),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              ...priorityPending.map(
+                                (hws) => Padding(
+                                  padding: const EdgeInsets.only(bottom: 6),
+                                  child: Row(
+                                    children: [
+                                      InkWell(
+                                        onTap: () => context.read<HabitsCubit>().toggleHabitForDate(hws.habit.id, todayStr),
+                                        child: Icon(Icons.radio_button_unchecked, size: 18, color: primaryColor),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          hws.habit.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                                        ),
+                                      ),
+                                      PriorityChip(priority: hws.habit.priority),
+                                      const SizedBox(width: 6),
+                                      InkWell(
+                                        onTap: () => _focusHabit(hws.habit),
+                                        child: Icon(Icons.timer_outlined, size: 17, color: primaryColor),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                      ];
+                    }(),
 
                     // Category Chips
                     SingleChildScrollView(
@@ -473,6 +630,11 @@ class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderState
                                       onToggle: () {
                                         context.read<HabitsCubit>().toggleHabitForDate(hws.habit.id, todayStr);
                                       },
+                                      onUseShield: () => _showFreezeReasonDialog(context, hws, todayStr),
+                                      onLogJournal: () => _showMicroJournalDialog(context, hws, todayStr),
+                                      onFocusHabit: () => _focusHabit(hws.habit),
+                                      onCycleStatus: () => context.read<HabitsCubit>().cycleHabitWorkflowStatus(hws.habit),
+                                      onMoveUpStack: () => context.read<HabitsCubit>().moveHabitToTopOfStack(hws.habit),
                                       onTap: () {
                                         Navigator.push(
                                           context,

@@ -6,16 +6,18 @@ import '../../../../core/di/service_locator.dart';
 import '../../../../core/services/app_preferences_controller.dart';
 import '../../../../core/services/focus_alarm_service.dart';
 import '../../../../core/services/focus_session_controller.dart';
-import '../../../../core/services/jarvis_voice_service.dart';
 import '../../../../core/sync/sync_manager.dart';
 import '../../../../core/theme/color_palette.dart';
 import '../../../../shared/widgets/calm_card.dart';
-import '../../../assistant/presentation/widgets/jarvis_console_dialog.dart';
+import '../../../../shared/widgets/orbito_ambient_canvas.dart';
+import '../../../knowledge_base/data/repositories/note_repository.dart';
+import '../../../knowledge_base/domain/models/note.dart';
 import '../../../planner/data/repositories/planner_repository.dart';
 import '../../../planner/domain/models/task_item.dart';
 import '../../data/repositories/focus_repository.dart';
 import '../../domain/models/focus_session.dart';
 import '../../domain/services/focus_gamification_engine.dart';
+import '../widgets/focus_note_scratchpad_sheet.dart';
 import '../widgets/focus_reactor_dial.dart';
 import '../widgets/focus_soundscape_strip.dart';
 import '../widgets/focus_task_period_summary_card.dart';
@@ -25,12 +27,14 @@ class FocusCentreScreen extends StatefulWidget {
   final String? initialMode;
   final String? initialTaskId;
   final String? initialTitle;
+  final int? initialMinutes;
 
   const FocusCentreScreen({
     super.key,
     this.initialMode,
     this.initialTaskId,
     this.initialTitle,
+    this.initialMinutes,
   });
 
   @override
@@ -53,6 +57,7 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
   int _customMinutes = 45;
   String _selectedCategory = 'Deep Work';
   String? _selectedTaskId;
+  String? _selectedNoteId;
   final TextEditingController _intentionController = TextEditingController();
 
   // Telemetry view period ('today', 'week', 'month')
@@ -61,6 +66,7 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
   List<FocusSession> _allSessions = [];
   List<TaskItem> _allTasks = [];
   List<TaskItem> _todayPendingTasks = [];
+  List<Note> _allNotes = [];
   late FocusStatsSummary _summary;
 
   @override
@@ -71,6 +77,9 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
 
     if (widget.initialMode == 'customOwn') {
       _selectedMode = FocusMode.customOwn;
+    } else if (widget.initialMode == 'stopwatch') {
+      _selectedMode = FocusMode.customOwn;
+      _customSubMode = FocusSubMode.openFlowStopwatch;
     } else if (widget.initialMode == 'pomodoro') {
       _selectedMode = FocusMode.pomodoro;
     }
@@ -79,6 +88,11 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
     }
     if (widget.initialTaskId != null && widget.initialTaskId!.trim().isNotEmpty) {
       _selectedTaskId = widget.initialTaskId!.trim();
+    }
+    if (widget.initialMinutes != null) {
+      final mins = widget.initialMinutes!.clamp(5, 180);
+      _pomodoroFocusMins = mins;
+      _customMinutes = mins;
     }
 
     _controller.addListener(_onStateUpdated);
@@ -95,10 +109,14 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
     super.didUpdateWidget(oldWidget);
     if (widget.initialMode != oldWidget.initialMode ||
         widget.initialTitle != oldWidget.initialTitle ||
-        widget.initialTaskId != oldWidget.initialTaskId) {
+        widget.initialTaskId != oldWidget.initialTaskId ||
+        widget.initialMinutes != oldWidget.initialMinutes) {
       setState(() {
         if (widget.initialMode == 'customOwn') {
           _selectedMode = FocusMode.customOwn;
+        } else if (widget.initialMode == 'stopwatch') {
+          _selectedMode = FocusMode.customOwn;
+          _customSubMode = FocusSubMode.openFlowStopwatch;
         } else if (widget.initialMode == 'pomodoro') {
           _selectedMode = FocusMode.pomodoro;
         }
@@ -107,6 +125,11 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
         }
         if (widget.initialTaskId != null && widget.initialTaskId!.trim().isNotEmpty) {
           _selectedTaskId = widget.initialTaskId!.trim();
+        }
+        if (widget.initialMinutes != null) {
+          final mins = widget.initialMinutes!.clamp(5, 180);
+          _pomodoroFocusMins = mins;
+          _customMinutes = mins;
         }
       });
     }
@@ -126,11 +149,15 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
         .where((t) => !t.isCompleted)
         .toList();
     final summary = FocusAnalyticsEngine.summarize(sessions: sessions);
+    final notes = sl.isRegistered<NoteRepository>()
+        ? sl<NoteRepository>().getAllNotes()
+        : const <Note>[];
 
     setState(() {
       _allSessions = sessions;
       _allTasks = allTasks;
       _todayPendingTasks = tasks;
+      _allNotes = notes;
       _summary = summary;
     });
   }
@@ -172,6 +199,7 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
         category: _selectedCategory,
         taskTitle: taskTitle,
         connectedTaskId: _selectedTaskId,
+        connectedNoteId: _selectedNoteId,
       );
     } else {
       _controller.startCustomOwn(
@@ -180,34 +208,9 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
         category: _selectedCategory,
         taskTitle: taskTitle,
         connectedTaskId: _selectedTaskId,
+        connectedNoteId: _selectedNoteId,
       );
     }
-  }
-
-  void _speakFocusReport() {
-    final periodKey = _statsPeriod;
-    final speech = FocusAnalyticsEngine.buildJarvisFocusSummary(
-      userName: _prefs.displayName,
-      summary: _summary,
-      periodQuery: periodKey,
-    );
-    JarvisVoiceService().speak(speech);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('J.A.R.V.I.S.: $speech'),
-        duration: const Duration(seconds: 5),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
-  }
-
-  void _openJarvisConsole() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => JarvisConsoleDialog(onStateModified: _reloadData),
-    );
   }
 
   String _formatClock(int totalSecs) {
@@ -293,13 +296,13 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
         ? (snap.isRunning ? '${snap.focusCategory} • ${snap.taskTitle}' : 'PAUSED')
         : 'Targeting ${projectedEval.primaryTag.name} (+${projectedEval.xpEarned} XP)';
 
+    final activeDark = OrbitoThemePalettes.activePreset.dark;
     final dialAccent = isSessionActive && snap.isBreakPhase
-        ? const Color(0xFF7CA5B8)
-        : (isSessionActive
-            ? const Color(0xFFD4A253)
-            : const Color(0xFF8EAA97));
+        ? activeDark.secondary
+        : (isSessionActive ? const Color(0xFFD4A253) : activeDark.primary);
 
     return Scaffold(
+      backgroundColor: context.orbitoScaffoldBg,
       appBar: AppBar(
         leading: isDesktop
             ? null
@@ -326,41 +329,6 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
               tooltip: 'Settings & Sync',
               onPressed: () => context.go('/settings'),
             ),
-          Padding(
-            padding: EdgeInsets.only(
-              right: MediaQuery.sizeOf(context).width < 800 ? 8 : 12,
-            ),
-            child: InkWell(
-              onTap: _openJarvisConsole,
-              borderRadius: BorderRadius.circular(16),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF131815),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: const Color(0xFF8EAA97).withValues(alpha: 0.45),
-                  ),
-                ),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.graphic_eq, size: 14, color: Color(0xFF8EAA97)),
-                    SizedBox(width: 5),
-                    Text(
-                      'JARVIS',
-                      style: TextStyle(
-                        color: Color(0xFF8EAA97),
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 1.0,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
         ],
       ),
       body: ListView(
@@ -379,14 +347,17 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
-              gradient: const LinearGradient(
+              gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [Color(0xFF0E1310), Color(0xFF151C17)],
+                colors: [
+                  Color.alphaBlend(activeDark.glowStart, activeDark.surface),
+                  Color.alphaBlend(activeDark.glowEnd, activeDark.surfaceInset),
+                ],
               ),
-              borderRadius: BorderRadius.circular(22),
+              borderRadius: BorderRadius.circular(24),
               border: Border.all(
-                color: const Color(0xFF8EAA97).withValues(alpha: 0.30),
+                color: activeDark.primary.withValues(alpha: 0.35),
               ),
               boxShadow: [
                 BoxShadow(
@@ -540,15 +511,15 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
-                            color: isSelected ? const Color(0xFF0C100D) : const Color(0xFFD0DDD3),
+                            color: isSelected ? activeDark.onPrimary : activeDark.textMain,
                           ),
                         ),
                         selected: isSelected,
-                        selectedColor: const Color(0xFF8EAA97),
-                        backgroundColor: const Color(0xFF1A221D),
+                        selectedColor: activeDark.primary,
+                        backgroundColor: activeDark.surfaceInset,
                         side: BorderSide(
                           color: isSelected
-                              ? const Color(0xFF8EAA97)
+                              ? activeDark.primary
                               : Colors.white.withValues(alpha: 0.12),
                         ),
                         onSelected: (_) => setState(() => _selectedCategory = cat),
@@ -561,13 +532,13 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                     DropdownButtonFormField<String?>(
                       initialValue: _selectedTaskId,
                       isExpanded: true,
-                      dropdownColor: const Color(0xFF171E1A),
+                      dropdownColor: activeDark.surface,
                       style: const TextStyle(color: Colors.white, fontSize: 13),
                       decoration: InputDecoration(
                         labelText: 'Link Today\'s Task (Optional)',
                         labelStyle: TextStyle(color: Colors.grey[400], fontSize: 12),
                         filled: true,
-                        fillColor: const Color(0xFF121814),
+                        fillColor: activeDark.surfaceInset,
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
                           borderSide: const BorderSide(color: Colors.white12),
@@ -586,11 +557,54 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                         ..._todayPendingTasks.map(
                           (t) => DropdownMenuItem<String?>(
                             value: t.id,
-                            child: Text(t.title, overflow: TextOverflow.ellipsis),
+                            child: Text(
+                              t.actualDurationMinutes != null && t.actualDurationMinutes! > 0
+                                  ? '${t.title} (${t.actualDurationMinutes}m logged)'
+                                  : t.title,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ),
                       ],
                       onChanged: (val) => setState(() => _selectedTaskId = val),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+
+                  if (_allNotes.isNotEmpty) ...[
+                    DropdownButtonFormField<String?>(
+                      initialValue: _selectedNoteId,
+                      isExpanded: true,
+                      dropdownColor: activeDark.surface,
+                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                      decoration: InputDecoration(
+                        labelText: 'Attach Knowledge Base Note (Optional)',
+                        labelStyle: TextStyle(color: Colors.grey[400], fontSize: 12),
+                        filled: true,
+                        fillColor: activeDark.surfaceInset,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(color: Colors.white12),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(color: Colors.white12),
+                        ),
+                        isDense: true,
+                      ),
+                      items: [
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('Auto-create "Focus Scratchpad & Debrief"'),
+                        ),
+                        ..._allNotes.map(
+                          (n) => DropdownMenuItem<String?>(
+                            value: n.id,
+                            child: Text(n.title, overflow: TextOverflow.ellipsis),
+                          ),
+                        ),
+                      ],
+                      onChanged: (val) => setState(() => _selectedNoteId = val),
                     ),
                     const SizedBox(height: 10),
                   ],
@@ -602,8 +616,8 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                       hintText: 'Session intention (e.g. Architecture deep dive)...',
                       hintStyle: TextStyle(color: Colors.grey[500], fontSize: 12),
                       filled: true,
-                      fillColor: const Color(0xFF121814),
-                      prefixIcon: const Icon(Icons.edit_note, color: Color(0xFF8EAA97), size: 20),
+                      fillColor: activeDark.surfaceInset,
+                      prefixIcon: Icon(Icons.edit_note, color: activeDark.primary, size: 20),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
                         borderSide: const BorderSide(color: Colors.white12),
@@ -623,8 +637,9 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                     child: ElevatedButton.icon(
                       onPressed: _startSelectedSession,
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF8EAA97),
-                        foregroundColor: const Color(0xFF0C100D),
+                        backgroundColor: activeDark.primary,
+                        foregroundColor: activeDark.onPrimary,
+                        elevation: 0,
                         padding: const EdgeInsets.symmetric(vertical: 15),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
@@ -635,12 +650,33 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                         _selectedMode == FocusMode.pomodoro
                             ? 'Initiate Pomodoro ($_pomodoroFocusMins min)'
                             : (_customSubMode == FocusSubMode.openFlowStopwatch
-                                ? 'Enter Open Flow Stopwatch'
+                                ? 'Start Open-Ended Stopwatch (00:00 →)'
                                 : 'Start Solo Focus ($_customMinutes min)'),
                         style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
                       ),
                     ),
                   ),
+                  if (_selectedMode != FocusMode.customOwn ||
+                      _customSubMode != FocusSubMode.openFlowStopwatch) ...[
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFFD4A253),
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _selectedMode = FocusMode.customOwn;
+                          _customSubMode = FocusSubMode.openFlowStopwatch;
+                        });
+                        _startSelectedSession();
+                      },
+                      icon: const Icon(Icons.timer_rounded, size: 17),
+                      label: const Text(
+                        'Or Start Ad-Hoc Count-Up Stopwatch Now',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
                 ] else ...[
                   // Active Running / Paused Session Controls
                   Wrap(
@@ -689,8 +725,8 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                       else
                         ElevatedButton.icon(
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF8EAA97),
-                            foregroundColor: const Color(0xFF0C100D),
+                            backgroundColor: activeDark.primary,
+                            foregroundColor: activeDark.onPrimary,
                             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
                           ),
                           onPressed: () async {
@@ -699,6 +735,12 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                           icon: const Icon(Icons.workspace_premium, size: 18),
                           label: const Text('Complete & Claim Tag'),
                         ),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(foregroundColor: const Color(0xFFD0DDD3)),
+                        onPressed: () => FocusNoteScratchpadSheet.show(context),
+                        icon: const Icon(Icons.edit_note_rounded, size: 18),
+                        label: const Text('Note Scratchpad'),
+                      ),
                       TextButton.icon(
                         style: TextButton.styleFrom(foregroundColor: Colors.redAccent.shade100),
                         onPressed: () => _controller.abandonSession(),
@@ -713,7 +755,7 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
           ),
           const SizedBox(height: 18),
 
-          // 3. End-of-Day / Week / Month Focus Analytics + J.A.R.V.I.S. Sync Card
+          // 3. End-of-Day / Week / Month Focus Analytics
           _buildPeriodAnalyticsCard(isDark, primaryColor),
           const SizedBox(height: 18),
 
@@ -759,8 +801,8 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                 width: 46,
                 height: 46,
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF3D5A45), Color(0xFF8EAA97)],
+                  gradient: LinearGradient(
+                    colors: [primaryColor, OrbitoThemePalettes.activePreset.dark.secondary],
                   ),
                   borderRadius: BorderRadius.circular(14),
                 ),
@@ -930,7 +972,7 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                   onPressed: _pomodoroRounds > 1
                       ? () => setState(() => _pomodoroRounds--)
                       : null,
-                  icon: const Icon(Icons.remove_circle_outline, color: Color(0xFF8EAA97)),
+                  icon: Icon(Icons.remove_circle_outline, color: OrbitoThemePalettes.activePreset.dark.primary),
                 ),
                 Text(
                   '$_pomodoroRounds',
@@ -941,7 +983,7 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                   onPressed: _pomodoroRounds < 6
                       ? () => setState(() => _pomodoroRounds++)
                       : null,
-                  icon: const Icon(Icons.add_circle_outline, color: Color(0xFF8EAA97)),
+                  icon: Icon(Icons.add_circle_outline, color: OrbitoThemePalettes.activePreset.dark.primary),
                 ),
               ],
             ),
@@ -968,10 +1010,14 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                   duration: const Duration(milliseconds: 180),
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
                   decoration: BoxDecoration(
-                    color: !isStopwatch ? const Color(0xFF8EAA97) : const Color(0xFF1A221D),
+                    color: !isStopwatch
+                        ? OrbitoThemePalettes.activePreset.dark.primary
+                        : OrbitoThemePalettes.activePreset.dark.surfaceInset,
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
-                      color: !isStopwatch ? const Color(0xFF8EAA97) : Colors.white12,
+                      color: !isStopwatch
+                          ? OrbitoThemePalettes.activePreset.dark.primary
+                          : Colors.white12,
                     ),
                   ),
                   child: Text(
@@ -982,7 +1028,9 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.bold,
-                      color: !isStopwatch ? const Color(0xFF0C100D) : const Color(0xFFD0DDD3),
+                      color: !isStopwatch
+                          ? OrbitoThemePalettes.activePreset.dark.onPrimary
+                          : OrbitoThemePalettes.activePreset.dark.textMain,
                     ),
                   ),
                 ),
@@ -1034,7 +1082,11 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
               const SizedBox(width: 8),
               Text(
                 '$_customMinutes min',
-                style: const TextStyle(color: Color(0xFF8EAA97), fontSize: 14, fontWeight: FontWeight.bold),
+                style: TextStyle(
+                  color: OrbitoThemePalettes.activePreset.dark.primary,
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ],
           ),
@@ -1043,7 +1095,7 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
             min: 1,
             max: 180,
             divisions: 179,
-            activeColor: const Color(0xFF8EAA97),
+            activeColor: OrbitoThemePalettes.activePreset.dark.primary,
             inactiveColor: Colors.white12,
             onChanged: (v) => setState(() => _customMinutes = v.round()),
           ),
@@ -1052,14 +1104,15 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
             runSpacing: 6,
             children: quickMins.map((m) {
               final selected = _customMinutes == m;
+              final dPal = OrbitoThemePalettes.activePreset.dark;
               return ActionChip(
-                backgroundColor: selected ? const Color(0xFF8EAA97) : const Color(0xFF1A221D),
+                backgroundColor: selected ? dPal.primary : dPal.surfaceInset,
                 label: Text(
                   '${m}m',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.bold,
-                    color: selected ? const Color(0xFF0C100D) : const Color(0xFFD0DDD3),
+                    color: selected ? dPal.onPrimary : dPal.textMain,
                   ),
                 ),
                 onPressed: () => setState(() => _customMinutes = m),
@@ -1076,7 +1129,7 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
               border: Border.all(color: Colors.white10),
             ),
             child: const Text(
-              'Open Flow lets you focus at your own pace without a countdown limit. Tap "Complete & Claim Tag" whenever you conclude to unlock your tag & XP.',
+              'Open-Ended Stopwatch counts upward from 00:00 without a fixed countdown limit (with live lockscreen pill on Android). Tap "Complete & Claim Tag" anytime to log exact elapsed minutes onto your linked task & Worklog.',
               style: TextStyle(color: Color(0xFFC8D5CD), fontSize: 12, height: 1.4),
             ),
           ),
@@ -1110,15 +1163,6 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                 child: Text(
                   'FOCUS TELEMETRY (DAY • WEEK • MONTH)',
                   style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1.0),
-                ),
-              ),
-              TextButton.icon(
-                onPressed: _speakFocusReport,
-                icon: Icon(Icons.record_voice_over_outlined, size: 15, color: primaryColor),
-                label: Text('Ask J.A.R.V.I.S.', style: TextStyle(fontSize: 11, color: primaryColor)),
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
                 ),
               ),
             ],
@@ -1548,7 +1592,7 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
           ),
           const SizedBox(height: 10),
           ...quests.map((q) {
-            final questColor = q.isCompleted ? const Color(0xFF4CAF7D) : const Color(0xFF8EAA97);
+            final questColor = q.isCompleted ? CalmColors.success : primaryColor;
             return Container(
               margin: const EdgeInsets.only(bottom: 10),
               padding: const EdgeInsets.all(12),
@@ -1785,12 +1829,12 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
                           color: isSelected
-                              ? const Color(0xFF8EAA97).withValues(alpha: 0.16)
+                              ? context.orbitoTheme.palette.primaryTint
                               : Colors.transparent,
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
                             color: isSelected
-                                ? const Color(0xFF8EAA97)
+                                ? context.orbitoTheme.palette.primary
                                 : Colors.grey.withValues(alpha: 0.25),
                           ),
                         ),
@@ -1801,7 +1845,9 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                                   ? Icons.radio_button_checked
                                   : Icons.radio_button_unchecked,
                               size: 18,
-                              color: isSelected ? const Color(0xFF8EAA97) : Colors.grey,
+                              color: isSelected
+                                  ? context.orbitoTheme.palette.primary
+                                  : Colors.grey,
                             ),
                             const SizedBox(width: 10),
                             Expanded(
@@ -1915,16 +1961,26 @@ class _ModeTabButton extends StatelessWidget {
         duration: const Duration(milliseconds: 200),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         decoration: BoxDecoration(
-          color: selected ? const Color(0xFF8EAA97).withValues(alpha: 0.2) : Colors.transparent,
+          color: selected
+              ? OrbitoThemePalettes.activePreset.dark.primaryTint
+              : Colors.transparent,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-            color: selected ? const Color(0xFF8EAA97) : Colors.transparent,
+            color: selected
+                ? OrbitoThemePalettes.activePreset.dark.primary
+                : Colors.transparent,
           ),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 18, color: selected ? const Color(0xFF8EAA97) : Colors.grey),
+            Icon(
+              icon,
+              size: 18,
+              color: selected
+                  ? OrbitoThemePalettes.activePreset.dark.primary
+                  : Colors.grey,
+            ),
             const SizedBox(width: 8),
             Flexible(
               child: Column(

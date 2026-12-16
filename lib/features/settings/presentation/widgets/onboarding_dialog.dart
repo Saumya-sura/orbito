@@ -5,6 +5,7 @@ import '../../../../core/network/supabase_service.dart';
 import '../../../../core/services/app_preferences_controller.dart';
 import '../../../../core/theme/color_palette.dart';
 import '../../../../shared/models/common_enums.dart';
+import '../../../../shared/widgets/orbito_logo_mark.dart';
 import '../../../habits/data/repositories/habit_repository.dart';
 import '../../../habits/domain/models/habit.dart';
 import 'cloud_auth_dialog.dart';
@@ -102,8 +103,8 @@ class _OnboardingDialogState extends State<OnboardingDialog> {
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
       title: Row(
         children: [
-          Icon(Icons.circle_outlined, color: primaryColor, size: 22),
-          const SizedBox(width: 8),
+          const OrbitoLogoMark(size: 30),
+          const SizedBox(width: 10),
           const Expanded(
             child: Text(
               'Welcome to Orbito',

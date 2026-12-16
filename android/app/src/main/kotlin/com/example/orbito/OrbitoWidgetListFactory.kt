@@ -42,13 +42,13 @@ class OrbitoWidgetListFactory(
 
     private fun loadItems() {
         items.clear()
-        val data = HomeWidgetPlugin.getData(context)
-        val jsonKey = if (isHabit) "habit_items_json" else "task_items_json"
-        val filterKey = if (isHabit) "habit_filter_$appWidgetId" else "task_filter_$appWidgetId"
-        val filterDayPart = data.getString(filterKey, "all") ?: "all"
-        val rawJson = data.getString(jsonKey, "[]") ?: "[]"
-
         try {
+            val data = HomeWidgetPlugin.getData(context)
+            val jsonKey = if (isHabit) "habit_items_json" else "task_items_json"
+            val filterKey = if (isHabit) "habit_filter_$appWidgetId" else "task_filter_$appWidgetId"
+            val filterDayPart = OrbitoWidgetSafe.readString(data, filterKey, "all")
+            val rawJson = OrbitoWidgetSafe.readString(data, jsonKey, "[]")
+
             val array = JSONArray(rawJson)
             for (i in 0 until array.length()) {
                 val obj = array.optJSONObject(i) ?: continue
@@ -71,7 +71,7 @@ class OrbitoWidgetListFactory(
                     )
                 )
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 

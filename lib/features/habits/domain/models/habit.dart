@@ -12,6 +12,12 @@ class Habit extends Equatable {
   final List<int> scheduledDays; // 1 = Mon ... 7 = Sun
   final int targetValue;
   final String targetUnit;
+  final Priority priority;
+  final TaskStatus status;
+  final int pomodoroMinutes;
+  final List<EmbeddedAttachment> attachments;
+  final List<String> connectedNoteIds;
+  final int stackOrder;
   final DateTime startDate;
   final DateTime? endDate;
   final bool isActive;
@@ -28,6 +34,12 @@ class Habit extends Equatable {
     this.scheduledDays = const [1, 2, 3, 4, 5, 6, 7],
     this.targetValue = 1,
     this.targetUnit = 'times',
+    this.priority = Priority.medium,
+    this.status = TaskStatus.notStarted,
+    this.pomodoroMinutes = 25,
+    this.attachments = const [],
+    this.connectedNoteIds = const [],
+    this.stackOrder = 0,
     required this.startDate,
     this.endDate,
     this.isActive = true,
@@ -68,6 +80,12 @@ class Habit extends Equatable {
       'scheduled_days': scheduledDays,
       'target_value': targetValue,
       'target_unit': targetUnit,
+      'priority': priority.name,
+      'status': status.name,
+      'pomodoro_minutes': pomodoroMinutes,
+      'attachments': attachments.map((a) => a.toMap()).toList(),
+      'connected_note_ids': connectedNoteIds,
+      'stack_order': stackOrder,
       'start_date': startDate.toIso8601String(),
       'end_date': endDate?.toIso8601String(),
       'is_active': isActive,
@@ -93,6 +111,15 @@ class Habit extends Equatable {
       scheduledDays: parsedDays,
       targetValue: (map['target_value'] as num?)?.toInt() ?? 1,
       targetUnit: map['target_unit']?.toString() ?? 'times',
+      priority: Priority.fromString(map['priority']?.toString()),
+      status: TaskStatus.fromString(map['status']?.toString()),
+      pomodoroMinutes: (map['pomodoro_minutes'] as num?)?.toInt() ?? 25,
+      attachments: EmbeddedAttachment.parseList(map['attachments']),
+      connectedNoteIds: (map['connected_note_ids'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
+      stackOrder: (map['stack_order'] as num?)?.toInt() ?? 0,
       startDate: DateTime.tryParse(map['start_date']?.toString() ?? '') ?? DateTime.now(),
       endDate: map['end_date'] != null
           ? DateTime.tryParse(map['end_date'].toString())
@@ -115,6 +142,12 @@ class Habit extends Equatable {
     List<int>? scheduledDays,
     int? targetValue,
     String? targetUnit,
+    Priority? priority,
+    TaskStatus? status,
+    int? pomodoroMinutes,
+    List<EmbeddedAttachment>? attachments,
+    List<String>? connectedNoteIds,
+    int? stackOrder,
     DateTime? startDate,
     DateTime? endDate,
     bool? isActive,
@@ -130,6 +163,12 @@ class Habit extends Equatable {
       scheduledDays: scheduledDays ?? this.scheduledDays,
       targetValue: targetValue ?? this.targetValue,
       targetUnit: targetUnit ?? this.targetUnit,
+      priority: priority ?? this.priority,
+      status: status ?? this.status,
+      pomodoroMinutes: pomodoroMinutes ?? this.pomodoroMinutes,
+      attachments: attachments ?? this.attachments,
+      connectedNoteIds: connectedNoteIds ?? this.connectedNoteIds,
+      stackOrder: stackOrder ?? this.stackOrder,
       startDate: startDate ?? this.startDate,
       endDate: endDate ?? this.endDate,
       isActive: isActive ?? this.isActive,
@@ -149,6 +188,12 @@ class Habit extends Equatable {
         scheduledDays,
         targetValue,
         targetUnit,
+        priority,
+        status,
+        pomodoroMinutes,
+        attachments,
+        connectedNoteIds,
+        stackOrder,
         startDate,
         endDate,
         isActive,

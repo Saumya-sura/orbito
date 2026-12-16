@@ -20,6 +20,8 @@ class HabitCompletion extends Equatable {
   });
 
   bool get isCompleted => status == 'completed';
+  bool get isFrozen => status == 'frozen';
+  bool get countsTowardStreak => isCompleted || isFrozen;
 
   Map<String, dynamic> toMap() {
     return {

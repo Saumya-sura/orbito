@@ -15,11 +15,11 @@ class OrbitoHabitWidgetProvider : HomeWidgetProvider() {
         appWidgetIds: IntArray,
         widgetData: SharedPreferences
     ) {
-        val progressText = widgetData.getString("habit_progress_text", "0 of 0 Done")
-        val progressPercent = widgetData.getInt("habit_progress_percent", 0)
+        val progressText = OrbitoWidgetSafe.readString(widgetData, "habit_progress_text", "0 of 0 Done")
+        val progressPercent = OrbitoWidgetSafe.readInt(widgetData, "habit_progress_percent", 0).coerceIn(0, 100)
 
-        for (appWidgetId in appWidgetIds) {
-            val filter = widgetData.getString("habit_filter_$appWidgetId", "all") ?: "all"
+        OrbitoWidgetSafe.updateIdsSafely("Habits", appWidgetIds) { appWidgetId ->
+            val filter = OrbitoWidgetSafe.readString(widgetData, "habit_filter_$appWidgetId", "all")
             val titleLabel = if (filter != "all") {
                 "ORBITO • HABITS [${filter.uppercase()}]"
             } else {
@@ -38,20 +38,17 @@ class OrbitoHabitWidgetProvider : HomeWidgetProvider() {
 
                 setRemoteAdapter(R.id.widget_habits_list, serviceIntent)
                 setEmptyView(R.id.widget_habits_list, R.id.widget_habits_empty)
-                setPendingIntentTemplate(
-                    R.id.widget_habits_list,
-                    OrbitoWidgetIntents.backgroundTemplate(context, 4101)
-                )
+                OrbitoWidgetIntents.backgroundTemplate(context, 4101)
+                    ?.let { setPendingIntentTemplate(R.id.widget_habits_list, it) }
 
-                val openHabitsIntent = OrbitoWidgetIntents.activity(context, "orbito://habits")
-                setOnClickPendingIntent(R.id.widget_container, openHabitsIntent)
-                setOnClickPendingIntent(R.id.widget_habits_header, openHabitsIntent)
-                setOnClickPendingIntent(R.id.widget_habits_empty, openHabitsIntent)
+                OrbitoWidgetIntents.activity(context, "orbito://habits")?.let { openHabitsIntent ->
+                    setOnClickPendingIntent(R.id.widget_container, openHabitsIntent)
+                    setOnClickPendingIntent(R.id.widget_habits_header, openHabitsIntent)
+                    setOnClickPendingIntent(R.id.widget_habits_empty, openHabitsIntent)
+                }
 
-                setOnClickPendingIntent(
-                    R.id.widget_habits_refresh,
-                    OrbitoWidgetIntents.background(context, "orbito://bg/refresh")
-                )
+                OrbitoWidgetIntents.background(context, "orbito://bg/refresh")
+                    ?.let { setOnClickPendingIntent(R.id.widget_habits_refresh, it) }
             }
             appWidgetManager.updateAppWidget(appWidgetId, views)
             appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_habits_list)

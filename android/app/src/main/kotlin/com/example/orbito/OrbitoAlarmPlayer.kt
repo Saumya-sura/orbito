@@ -17,8 +17,7 @@ import androidx.core.app.NotificationCompat
 
 /**
  * Process-wide singleton managing the persistent completion alarm (audio + vibration + notification)
- * and the silent ongoing Focus running notification (Pause / Resume / +5m).
- * Safe to invoke from either MainActivity OR OrbitoReminderReceiver when the app is backgrounded/killed.
+ * and the ongoing lock-screen Focus pill notification (`Pause/Resume`, `+5m`, `Complete`).
  */
 object OrbitoAlarmPlayer {
     const val ALARM_NOTIFICATION_ID = 9042
@@ -29,6 +28,7 @@ object OrbitoAlarmPlayer {
     private var mediaPlayer: MediaPlayer? = null
     private var vibrator: Vibrator? = null
     var onAlarmStoppedExternally: (() -> Unit)? = null
+    var onFocusControlAction: ((String) -> Unit)? = null
 
     fun startAlarm(context: Context, title: String, body: String) {
         stopAlarm(context, notifyFlutter = false)
@@ -88,6 +88,7 @@ object OrbitoAlarmPlayer {
                 ).apply {
                     description = "Continuous focus completion alarm until stopped"
                     enableVibration(true)
+                    lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
                 }
                 nm.createNotificationChannel(channel)
             }
@@ -117,12 +118,14 @@ object OrbitoAlarmPlayer {
             )
 
             val notification = NotificationCompat.Builder(context, ALARM_CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_orbito)
+                .setColor(0xFF38BDF8.toInt())
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(true)
                 .setAutoCancel(false)
                 .setContentIntent(openPi)
@@ -168,7 +171,9 @@ object OrbitoAlarmPlayer {
         isRunning: Boolean,
         isCountdown: Boolean,
         targetEpochMs: Long,
-        remainingSecs: Int
+        remainingSecs: Int,
+        phaseStartEpochMs: Long = 0L,
+        modeLabel: String = "Focus"
     ) {
         try {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -178,8 +183,9 @@ object OrbitoAlarmPlayer {
                     "Active Focus Timer",
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
-                    description = "Ongoing Focus session countdown and quick controls"
+                    description = "Ongoing Focus lock-screen pill and quick controls"
                     setSound(null, null)
+                    lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
                 }
                 nm.createNotificationChannel(channel)
             }
@@ -222,27 +228,64 @@ object OrbitoAlarmPlayer {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val mins = (remainingSecs / 60).toString().padStart(2, '0')
+            val completeIntent = Intent(context, OrbitoFocusNotificationReceiver::class.java).apply {
+                action = OrbitoFocusNotificationReceiver.ACTION_FOCUS_COMPLETE
+            }
+            val completePi = PendingIntent.getBroadcast(
+                context,
+                90433,
+                completeIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val hrs = remainingSecs / 3600
+            val mins = ((remainingSecs % 3600) / 60).toString().padStart(2, '0')
             val secs = (remainingSecs % 60).toString().padStart(2, '0')
-            val statusText = if (isRunning) "Focusing now" else "Paused • $mins:$secs"
+            val clockText = if (hrs > 0) "$hrs:$mins:$secs" else "$mins:$secs"
+
+            val statusText = when {
+                !isRunning -> "Paused • $clockText"
+                !isCountdown -> "Stopwatch elapsed • Counting up"
+                else -> "Focusing now • Remaining"
+            }
 
             val builder = NotificationCompat.Builder(context, RUNNING_CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_orbito)
+                .setColor(0xFF38BDF8.toInt())
                 .setContentTitle(title)
                 .setContentText(statusText)
+                .setSubText(modeLabel)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(openPi)
                 .addAction(0, if (isRunning) "Pause" else "Resume", togglePi)
-                .addAction(0, "+5m", add5Pi)
 
-            if (isRunning && isCountdown && targetEpochMs > 0L) {
-                builder.setWhen(targetEpochMs)
-                    .setShowWhen(true)
-                    .setUsesChronometer(true)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    builder.setChronometerCountDown(true)
+            if (isCountdown) {
+                builder.addAction(0, "+5m", add5Pi)
+            }
+            builder.addAction(0, "Complete", completePi)
+
+            if (isRunning) {
+                if (isCountdown && targetEpochMs > 0L) {
+                    builder.setWhen(targetEpochMs)
+                        .setShowWhen(true)
+                        .setUsesChronometer(true)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        builder.setChronometerCountDown(true)
+                    }
+                } else if (!isCountdown && phaseStartEpochMs > 0L) {
+                    builder.setWhen(phaseStartEpochMs)
+                        .setShowWhen(true)
+                        .setUsesChronometer(true)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        builder.setChronometerCountDown(false)
+                    }
                 }
+            } else {
+                builder.setShowWhen(false).setUsesChronometer(false)
             }
 
             nm.notify(RUNNING_FOCUS_NOTIFICATION_ID, builder.build())

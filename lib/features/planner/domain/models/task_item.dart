@@ -53,6 +53,9 @@ class TaskItem extends Equatable {
   final List<TaskSubtask> subtasks;
   final String? connectedGoalId;
   final List<String> connectedNoteIds;
+  final List<EmbeddedAttachment> attachments;
+  final int? pomodoroMinutes;
+  final int stackOrder;
   final DateTime? completedAt;
   final DateTime createdAt;
 
@@ -73,12 +76,16 @@ class TaskItem extends Equatable {
     this.subtasks = const [],
     this.connectedGoalId,
     this.connectedNoteIds = const [],
+    this.attachments = const [],
+    this.pomodoroMinutes,
+    this.stackOrder = 0,
     this.completedAt,
     required this.createdAt,
   });
 
   bool get isCompleted => status == TaskStatus.completed;
   DayPart get dayPart => DayPart.fromTaskDueTime(dueTime);
+  int get effectivePomodoroMinutes => (pomodoroMinutes ?? estimatedDurationMinutes).clamp(5, 180);
   bool get hasClockTime =>
       dueTime != null && dueTime!.trim().isNotEmpty && !DayPart.isNamedSlot(dueTime);
 
@@ -100,6 +107,9 @@ class TaskItem extends Equatable {
       'subtasks': subtasks.map((s) => s.toMap()).toList(),
       'connected_goal_id': connectedGoalId,
       'connected_note_ids': connectedNoteIds,
+      'attachments': attachments.map((a) => a.toMap()).toList(),
+      'pomodoro_minutes': pomodoroMinutes,
+      'stack_order': stackOrder,
       'completed_at': completedAt?.toIso8601String(),
       'created_at': createdAt.toIso8601String(),
     };
@@ -137,6 +147,9 @@ class TaskItem extends Equatable {
               ?.map((e) => e.toString())
               .toList() ??
           [],
+      attachments: EmbeddedAttachment.parseList(map['attachments']),
+      pomodoroMinutes: (map['pomodoro_minutes'] as num?)?.toInt(),
+      stackOrder: (map['stack_order'] as num?)?.toInt() ?? 0,
       completedAt: map['completed_at'] != null
           ? DateTime.tryParse(map['completed_at'].toString())
           : null,
@@ -162,6 +175,10 @@ class TaskItem extends Equatable {
     List<TaskSubtask>? subtasks,
     String? connectedGoalId,
     List<String>? connectedNoteIds,
+    List<EmbeddedAttachment>? attachments,
+    int? pomodoroMinutes,
+    bool clearPomodoroMinutes = false,
+    int? stackOrder,
     DateTime? completedAt,
     bool clearCompletedAt = false,
   }) {
@@ -185,6 +202,9 @@ class TaskItem extends Equatable {
       subtasks: subtasks ?? this.subtasks,
       connectedGoalId: connectedGoalId ?? this.connectedGoalId,
       connectedNoteIds: connectedNoteIds ?? this.connectedNoteIds,
+      attachments: attachments ?? this.attachments,
+      pomodoroMinutes: clearPomodoroMinutes ? null : (pomodoroMinutes ?? this.pomodoroMinutes),
+      stackOrder: stackOrder ?? this.stackOrder,
       completedAt: clearCompletedAt ? null : (completedAt ?? this.completedAt),
       createdAt: createdAt,
     );
@@ -204,9 +224,13 @@ class TaskItem extends Equatable {
         postponedCount,
         category,
         isTopPriority,
+        urlLink,
         subtasks,
         connectedGoalId,
         connectedNoteIds,
+        attachments,
+        pomodoroMinutes,
+        stackOrder,
         completedAt,
       ];
 }

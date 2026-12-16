@@ -6,7 +6,6 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
-import android.view.Window
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.TextView
@@ -25,8 +24,10 @@ class WidgetQuickCaptureActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        requestWindowFeature(Window.FEATURE_NO_TITLE)
-        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        try {
+            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        } catch (_: Throwable) {
+        }
         setContentView(R.layout.activity_widget_quick_capture)
 
         val input = findViewById<EditText>(R.id.popup_capture_input)
@@ -35,7 +36,7 @@ class WidgetQuickCaptureActivity : Activity() {
         val afternoonChip = findViewById<TextView>(R.id.chip_daypart_afternoon)
         val eveningChip = findViewById<TextView>(R.id.chip_daypart_evening)
         val urgentChip = findViewById<TextView>(R.id.chip_urgent_toggle)
-        val jarvisBtn = findViewById<TextView>(R.id.popup_jarvis_btn)
+        val voiceBtn = findViewById<TextView>(R.id.popup_voice_btn)
         val saveBtn = findViewById<TextView>(R.id.popup_save_btn)
 
         fun updateChipStyles() {
@@ -52,7 +53,7 @@ class WidgetQuickCaptureActivity : Activity() {
                 chip.setTextColor(if (active) Color.WHITE else Color.parseColor("#1C1F1D"))
             }
             urgentChip.setBackgroundResource(
-                if (isUrgent) R.drawable.widget_btn_jarvis else R.drawable.widget_btn_soft_light
+                if (isUrgent) R.drawable.widget_btn_dark_accent else R.drawable.widget_btn_soft_light
             )
         }
 
@@ -75,10 +76,10 @@ class WidgetQuickCaptureActivity : Activity() {
 
         closeBtn.setOnClickListener { finish() }
 
-        jarvisBtn.setOnClickListener {
+        voiceBtn.setOnClickListener {
             val launch = Intent(this, MainActivity::class.java).apply {
                 action = "es.antonborri.home_widget.action.LAUNCH"
-                data = Uri.parse("orbito://jarvis?listen=true")
+                data = Uri.parse("orbito://capture?mic=true")
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -110,7 +111,7 @@ class WidgetQuickCaptureActivity : Activity() {
                 }
                 queue.put(entry)
                 prefs.edit().putString("pending_quick_captures", queue.toString()).commit()
-                OrbitoWidgetIntents.background(this, "orbito://bg/process_captures").send()
+                OrbitoWidgetIntents.background(this, "orbito://bg/process_captures")?.send()
                 Toast.makeText(this, "Saved to Orbito", Toast.LENGTH_SHORT).show()
             } catch (_: Exception) {
                 Toast.makeText(this, "Could not queue capture", Toast.LENGTH_SHORT).show()

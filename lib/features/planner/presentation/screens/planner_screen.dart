@@ -1,13 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import 'package:table_calendar/table_calendar.dart';
+import 'package:uuid/uuid.dart';
 import '../../../../core/di/service_locator.dart';
+import '../../../../core/services/app_preferences_controller.dart';
+import '../../../../core/services/global_undo_service.dart';
 import '../../../../core/sync/sync_manager.dart';
 import '../../../../core/theme/color_palette.dart';
 import '../../../../shared/models/common_enums.dart';
+import '../../../../shared/widgets/android_item_reminder_section.dart';
+import '../../../../shared/widgets/attachment_research_section.dart';
 import '../../../../shared/widgets/calm_card.dart';
+import '../../../../shared/widgets/orbito_ambient_canvas.dart';
 import '../../../../shared/widgets/day_part_badge.dart';
+import '../../../../shared/widgets/priority_chip.dart';
 import '../../../../shared/widgets/quick_capture_dialog.dart';
 import '../../data/repositories/planner_repository.dart';
 import '../../domain/models/task_item.dart';
@@ -15,11 +23,17 @@ import '../cubit/planner_cubit.dart';
 import '../cubit/planner_state.dart';
 import '../widgets/evening_shutdown_dialog.dart';
 import '../widgets/morning_startup_dialog.dart';
+import '../widgets/planner_jira_and_timeline_views.dart';
+import '../widgets/task_edit_sheet.dart';
 import '../widgets/task_tile.dart';
+import '../../../habits/data/repositories/habit_repository.dart';
+import '../../../habits/presentation/cubit/habits_state.dart';
 import '../../../goals/data/repositories/goal_repository.dart';
 import '../../../goals/domain/models/goal.dart';
+import '../../../goals/domain/models/goal_milestone.dart';
 import '../../../goals/presentation/widgets/goal_card.dart';
 import '../../../goals/presentation/widgets/goal_form_dialog.dart';
+import '../../../goals/presentation/widgets/goals_momentum_banner.dart';
 import '../../../assistant/data/repositories/assistant_repository.dart';
 import '../../../assistant/domain/services/assistant_intelligence_engine.dart';
 import '../../../assistant/presentation/widgets/smart_capture_bar.dart';
@@ -56,7 +70,7 @@ class _PlannerView extends StatefulWidget {
 class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderStateMixin {
   late TabController _viewTabController;
   DateTime _currentDate = DateTime.now();
-  bool _showTimeBlocks = false;
+  String _dailyViewMode = 'checklist'; // 'checklist', 'board', 'timeline'
   DayPart? _selectedDayPartFilter;
   final Set<DayPart> _collapsedStacks = {};
   late GoalRepository _goalRepo;
@@ -126,6 +140,9 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
         },
         onUpdateTask: (updatedTask) {
           context.read<PlannerCubit>().saveTask(updatedTask);
+        },
+        onDropTask: (taskId) {
+          context.read<PlannerCubit>().deleteTask(taskId);
         },
         onComplete: (startup) {
           context.read<PlannerCubit>().completeMorningStartup(startup);
@@ -203,6 +220,7 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
     final primaryColor = isDark ? CalmColors.darkPrimary : CalmColors.lightPrimary;
 
     return Scaffold(
+      backgroundColor: context.orbitoScaffoldBg,
       appBar: AppBar(
         title: const Text('Planner & Goals'),
         bottom: TabBar(
@@ -216,6 +234,11 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
           ],
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.collections_bookmark_outlined),
+            tooltip: 'Day & Week Blueprints',
+            onPressed: () => _openBlueprintsSheet(context),
+          ),
           IconButton(
             icon: const Icon(Icons.wb_sunny_outlined),
             tooltip: 'Morning Startup',
@@ -345,11 +368,15 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
               ),
               const SizedBox(height: 16),
 
-              // Workload Reality Check Banner
+              // Workload Reality Check Banner (respecting Weekday vs Weekend Auto-Profile)
               if (isToday) ...[
                 Builder(
                   builder: (_) {
-                    final workload = AssistantIntelligenceEngine.evaluateMorningWorkload(todayTasks: tasks);
+                    final cap = AppPreferencesController().effectiveDailyCapacityHours(_currentDate);
+                    final workload = AssistantIntelligenceEngine.evaluateMorningWorkload(
+                      todayTasks: tasks,
+                      historicalCapacityHours: cap,
+                    );
                     if (workload.isOverloaded) {
                       return WorkloadRealityBanner(
                         evaluation: workload,
@@ -402,90 +429,69 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
                 ),
               const SizedBox(height: 16),
 
-              // Top 3 Priorities vs Time-Blocking View Switcher
-              Row(
-                children: [
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => setState(() => _showTimeBlocks = false),
-                      borderRadius: BorderRadius.circular(10),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        decoration: BoxDecoration(
-                          color: !_showTimeBlocks
-                              ? primaryColor.withValues(alpha: 0.14)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: !_showTimeBlocks
-                                ? primaryColor
-                                : Colors.grey.withValues(alpha: 0.25),
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.checklist_rounded,
-                                size: 15,
-                                color: !_showTimeBlocks ? primaryColor : Colors.grey),
-                            const SizedBox(width: 6),
-                            Text(
-                              'Checklist',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: !_showTimeBlocks ? primaryColor : Colors.grey,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => setState(() => _showTimeBlocks = true),
-                      borderRadius: BorderRadius.circular(10),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        decoration: BoxDecoration(
-                          color: _showTimeBlocks
-                              ? primaryColor.withValues(alpha: 0.14)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: _showTimeBlocks
-                                ? primaryColor
-                                : Colors.grey.withValues(alpha: 0.25),
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.view_timeline_outlined,
-                                size: 15,
-                                color: _showTimeBlocks ? primaryColor : Colors.grey),
-                            const SizedBox(width: 6),
-                            Text(
-                              'Time Blocks',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: _showTimeBlocks ? primaryColor : Colors.grey,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+              // Checklist vs Jira Day Board vs 7-Day Week Grid vs Timeline vs Someday
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _modeSwitchButton('checklist', 'Checklist', Icons.checklist_rounded, primaryColor),
+                    const SizedBox(width: 6),
+                    _modeSwitchButton('stack', 'Priority Stack', Icons.layers_rounded, primaryColor),
+                    const SizedBox(width: 6),
+                    _modeSwitchButton('board', 'Day Board', Icons.view_kanban_outlined, primaryColor),
+                    const SizedBox(width: 6),
+                    _modeSwitchButton('week', 'Week Grid', Icons.calendar_view_week_rounded, primaryColor),
+                    const SizedBox(width: 6),
+                    _modeSwitchButton('timeline', 'Timeline', Icons.view_timeline_outlined, primaryColor),
+                    const SizedBox(width: 6),
+                    _modeSwitchButton('someday', 'Someday', Icons.inventory_2_outlined, primaryColor),
+                  ],
+                ),
               ),
               const SizedBox(height: 16),
 
-              if (_showTimeBlocks)
-                _buildTimeBlocksView(tasks, primaryColor, isDark)
+              if (_dailyViewMode == 'board')
+                PlannerDayBoardView(
+                  tasks: tasks,
+                  onMoveTaskToDayPart: (task, part) => _assignTaskDayPart(context, task, part),
+                  onToggleTask: (task) => context.read<PlannerCubit>().toggleTaskStatus(task),
+                  onFocusTask: _focusTask,
+                  onAddTaskInDayPart: (part) => _openAddTask(context, initialDayPart: part),
+                )
+              else if (_dailyViewMode == 'stack')
+                _buildUnifiedPriorityStack(context, tasks, primaryColor, isDark)
+              else if (_dailyViewMode == 'week')
+                PlannerWeekMatrixView(
+                  referenceDate: _currentDate,
+                  allTasks: sl<PlannerRepository>().getAllTasks(),
+                  onMoveTaskToDate: (task, targetDateStr) => _moveTaskAcrossWeek(context, task, targetDateStr),
+                  onToggleTask: (task) => context.read<PlannerCubit>().toggleTaskStatus(task),
+                  onFocusTask: _focusTask,
+                  onAddTaskOnDate: (d) => _openAddTask(context),
+                  onToggleSubtask: (task, subId) => context.read<PlannerCubit>().toggleSubtask(task, subId),
+                  onScheduleTaskDateAndHour: (task, dStr, hour) =>
+                      _scheduleTaskDateAndHour(context, task, dStr, hour),
+                  onEditTask: (task) => _openTaskEditSheet(context, task),
+                  dailyCapacityHours: AppPreferencesController().effectiveDailyCapacityHours(_currentDate),
+                  habitsWithStats: _loadTodayHabitsWithStats(),
+                  onToggleHabit: (habitId) => _toggleHabitQuick(context, habitId),
+                  onFocusHabit: (hws) => _focusHabitQuick(hws.habit.title, hws.habit.pomodoroMinutes),
+                )
+              else if (_dailyViewMode == 'timeline')
+                PlannerHourlyTimelineView(
+                  tasks: tasks,
+                  onScheduleTaskToHour: (task, hour) => _scheduleTaskToHour(context, task, hour),
+                  onAutoScheduleDay: () => _autoScheduleDay(context, tasks),
+                  onPickTime: _pickTaskTimeBlock,
+                  onFocusTask: _focusTask,
+                )
+              else if (_dailyViewMode == 'someday')
+                PlannerSomedayShelfView(
+                  somedayTasks: sl<PlannerRepository>().getSomedayTasks(),
+                  onAddSomedayTask: (title) => _addSomedayTask(context, title),
+                  onPullToToday: (task) => _pullSomedayToToday(context, task),
+                  onDeleteSomeday: (task) => context.read<PlannerCubit>().deleteTask(task.id),
+                )
               else ...[
                 // Top 3 Priorities
                 if (top3.isNotEmpty) ...[
@@ -507,6 +513,18 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
                         onFocusTask: () => _focusTask(task),
                         onScheduleTime: () => _pickTaskTimeBlock(task),
                         onAssignDayPart: (part) => _assignTaskDayPart(context, task, part),
+                        onParkSomeday: () => _parkTaskInSomeday(context, task),
+                        onCycleStatus: () => context.read<PlannerCubit>().cycleTaskWorkflowStatus(task),
+                        onEditDetails: () => _openTaskEditSheet(context, task),
+                        onMoveUpStack: () => context.read<PlannerCubit>().moveTaskToTopOfStack(task),
+                        onScheduleReminder: () => AndroidItemReminderSection.pickAndSchedule(
+                          context,
+                          itemId: task.id,
+                          itemKind: 'task',
+                          title: task.title,
+                          category: task.category,
+                          focusMinutes: task.effectivePomodoroMinutes,
+                        ),
                       )),
                   const SizedBox(height: 16),
                 ],
@@ -732,6 +750,18 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
                                     onFocusTask: () => _focusTask(task),
                                     onScheduleTime: () => _pickTaskTimeBlock(task),
                                     onAssignDayPart: (newPart) => _assignTaskDayPart(context, task, newPart),
+                                    onParkSomeday: () => _parkTaskInSomeday(context, task),
+                                    onCycleStatus: () => context.read<PlannerCubit>().cycleTaskWorkflowStatus(task),
+                                    onEditDetails: () => _openTaskEditSheet(context, task),
+                                    onMoveUpStack: () => context.read<PlannerCubit>().moveTaskToTopOfStack(task),
+                                    onScheduleReminder: () => AndroidItemReminderSection.pickAndSchedule(
+                                      context,
+                                      itemId: task.id,
+                                      itemKind: 'task',
+                                      title: task.title,
+                                      category: task.category,
+                                      focusMinutes: task.effectivePomodoroMinutes,
+                                    ),
                                   )),
                             ],
                           ],
@@ -749,13 +779,530 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
     );
   }
 
+  Widget _modeSwitchButton(
+    String mode,
+    String label,
+    IconData icon,
+    Color primaryColor,
+  ) {
+    final selected = _dailyViewMode == mode;
+    return InkWell(
+      onTap: () => setState(() => _dailyViewMode = mode),
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 11),
+        decoration: BoxDecoration(
+          color: selected ? primaryColor.withValues(alpha: 0.14) : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? primaryColor : Colors.grey.withValues(alpha: 0.25),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: selected ? primaryColor : Colors.grey),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: selected ? primaryColor : Colors.grey,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _moveTaskAcrossWeek(BuildContext context, TaskItem task, String targetDateStr) async {
+    final cubit = context.read<PlannerCubit>();
+    await sl<PlannerRepository>().saveTask(task.copyWith(plannedDate: targetDateStr));
+    if (mounted) cubit.loadDate(_currentDate);
+  }
+
+  Future<void> _parkTaskInSomeday(BuildContext context, TaskItem task) async {
+    final cubit = context.read<PlannerCubit>();
+    await sl<PlannerRepository>().moveTaskToSomeday(task);
+    if (mounted) cubit.loadDate(_currentDate);
+  }
+
+  Future<void> _addSomedayTask(BuildContext context, String title) async {
+    final cubit = context.read<PlannerCubit>();
+    final t = TaskItem(
+      id: const Uuid().v4(),
+      title: title,
+      plannedDate: PlannerRepository.somedaySentinelDate,
+      createdAt: DateTime.now(),
+    );
+    await sl<PlannerRepository>().saveTask(t);
+    if (mounted) cubit.loadDate(_currentDate);
+  }
+
+  Future<void> _pullSomedayToToday(BuildContext context, TaskItem task) async {
+    final cubit = context.read<PlannerCubit>();
+    final targetDateStr = DateFormat('yyyy-MM-dd').format(_currentDate);
+    await sl<PlannerRepository>().pullTaskFromSomeday(task, targetDateStr);
+    if (mounted) cubit.loadDate(_currentDate);
+  }
+
+  void _openBlueprintsSheet(BuildContext context) {
+    final cubit = context.read<PlannerCubit>();
+    final repo = sl<PlannerRepository>();
+    final state = cubit.state;
+    final dayTasks = state is PlannerLoaded ? state.tasksForDate : const <TaskItem>[];
+    final dateStr = DateFormat('yyyy-MM-dd').format(_currentDate);
+    final nameCtrl = TextEditingController();
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final isDark = Theme.of(ctx).brightness == Brightness.dark;
+          final primaryColor = isDark ? CalmColors.darkPrimary : CalmColors.lightPrimary;
+          final blueprints = repo.getDayBlueprints();
+
+          return Container(
+            margin: const EdgeInsets.only(top: 64),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+            decoration: BoxDecoration(
+              color: isDark ? CalmColors.darkSurface : CalmColors.lightSurface,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.collections_bookmark_outlined, size: 19, color: primaryColor),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Day & Week Blueprints',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close, size: 20),
+                          onPressed: () => Navigator.of(ctx).pop(),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    if (dayTasks.isNotEmpty) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: nameCtrl,
+                              decoration: const InputDecoration(
+                                hintText: 'Save current day as blueprint...',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          ElevatedButton(
+                            onPressed: () async {
+                              if (nameCtrl.text.trim().isEmpty) return;
+                              await repo.saveBlueprintFromTasks(nameCtrl.text.trim(), dayTasks);
+                              nameCtrl.clear();
+                              setSheetState(() {});
+                            },
+                            child: const Text('Save'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                    const Text(
+                      'STAMP A BLUEPRINT ONTO SELECTED DAY',
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1.0, color: Colors.grey),
+                    ),
+                    const SizedBox(height: 8),
+                    ...blueprints.map((bp) {
+                      final items = (bp['items'] as List?) ?? const [];
+                      final isBuiltin = bp['is_builtin'] == true;
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        child: ListTile(
+                          title: Text(bp['name']?.toString() ?? 'Blueprint',
+                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+                          subtitle: Text('${items.length} tasks', style: const TextStyle(fontSize: 11)),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ElevatedButton(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: primaryColor,
+                                  foregroundColor: Colors.white,
+                                  minimumSize: Size.zero,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                ),
+                                onPressed: () async {
+                                  await repo.applyBlueprintToDate(bp['id'].toString(), dateStr);
+                                  if (mounted) cubit.loadDate(_currentDate);
+                                  if (ctx.mounted) Navigator.of(ctx).pop();
+                                },
+                                child: const Text('Stamp', style: TextStyle(fontSize: 11)),
+                              ),
+                              if (!isBuiltin)
+                                IconButton(
+                                  icon: const Icon(Icons.close, size: 15),
+                                  onPressed: () async {
+                                    await repo.deleteBlueprint(bp['id'].toString());
+                                    setSheetState(() {});
+                                  },
+                                ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    ).whenComplete(nameCtrl.dispose);
+  }
+
   void _focusTask(TaskItem task) {
     final encodedTitle = Uri.encodeComponent(task.title);
-    context.go('/focus?mode=pomodoro&taskId=${task.id}&title=$encodedTitle');
+    context.go(
+      '/focus?mode=pomodoro&taskId=${task.id}&title=$encodedTitle&minutes=${task.effectivePomodoroMinutes}',
+    );
+  }
+
+  void _focusHabitQuick(String title, int minutes) {
+    final encodedTitle = Uri.encodeComponent(title);
+    context.go('/focus?mode=pomodoro&title=$encodedTitle&minutes=${minutes.clamp(5, 180)}');
+  }
+
+  void _openTaskEditSheet(BuildContext context, TaskItem task) {
+    final cubit = context.read<PlannerCubit>();
+    TaskEditSheet.show(
+      context,
+      task: task,
+      onSave: (updated) => cubit.saveTask(updated),
+      onLaunchPomodoro: () => _focusTask(task),
+    );
+  }
+
+  Future<void> _scheduleTaskDateAndHour(
+    BuildContext context,
+    TaskItem task,
+    String targetDateStr,
+    int hour,
+  ) async {
+    final cubit = context.read<PlannerCubit>();
+    final hhmm = '${hour.toString().padLeft(2, '0')}:00';
+    await sl<PlannerRepository>().saveTask(
+      task.copyWith(plannedDate: targetDateStr, dueTime: hhmm),
+    );
+    if (mounted) cubit.loadDate(_currentDate);
+  }
+
+  List<HabitWithStats> _loadTodayHabitsWithStats() {
+    if (!sl.isRegistered<HabitRepository>()) return const [];
+    final habitRepo = sl<HabitRepository>();
+    final todayStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final rawHabits = habitRepo.getHabits().where((h) => h.isActive).toList();
+    return rawHabits.map((h) {
+      final comps = habitRepo.getCompletionsForHabit(h.id);
+      final todayComp = comps.where((c) => c.completionDate == todayStr).firstOrNull;
+      return HabitWithStats(
+        habit: h,
+        isCompletedToday: todayComp?.isCompleted ?? false,
+        isFrozenToday: todayComp?.isFrozen ?? false,
+        todayJournalNote: todayComp?.notes,
+        currentStreak: 0,
+        longestStreak: 0,
+        completionRate: 0,
+        completions: comps,
+      );
+    }).toList();
+  }
+
+  Future<void> _toggleHabitQuick(BuildContext context, String habitId) async {
+    if (!sl.isRegistered<HabitRepository>()) return;
+    final todayStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    await sl<HabitRepository>().toggleCompletion(habitId: habitId, dateStr: todayStr);
+    if (mounted) setState(() {});
+  }
+
+  Widget _buildUnifiedPriorityStack(
+    BuildContext context,
+    List<TaskItem> dayTasks,
+    Color primaryColor,
+    bool isDark,
+  ) {
+    final habits = _loadTodayHabitsWithStats();
+    final entries = <({
+      bool isTask,
+      bool isDone,
+      bool isTop,
+      Priority priority,
+      TaskStatus status,
+      int stackOrder,
+      String title,
+      int pomodoroMins,
+      TaskItem? task,
+      HabitWithStats? habit,
+    })>[
+      for (final t in dayTasks)
+        (
+          isTask: true,
+          isDone: t.isCompleted,
+          isTop: t.isTopPriority,
+          priority: t.priority,
+          status: t.status,
+          stackOrder: t.stackOrder,
+          title: t.title,
+          pomodoroMins: t.effectivePomodoroMinutes,
+          task: t,
+          habit: null,
+        ),
+      for (final h in habits)
+        (
+          isTask: false,
+          isDone: h.isCompletedToday,
+          isTop: h.habit.priority == Priority.urgent || h.habit.priority == Priority.high,
+          priority: h.habit.priority,
+          status: h.habit.status,
+          stackOrder: h.habit.stackOrder,
+          title: h.habit.title,
+          pomodoroMins: h.habit.pomodoroMinutes,
+          task: null,
+          habit: h,
+        ),
+    ];
+
+    entries.sort(
+      (a, b) => ItemStackSorter.compare(
+        aDone: a.isDone,
+        bDone: b.isDone,
+        aTop: a.isTop,
+        bTop: b.isTop,
+        aStatus: a.status,
+        bStatus: b.status,
+        aPriority: a.priority,
+        bPriority: b.priority,
+        aStackOrder: a.stackOrder,
+        bStackOrder: b.stackOrder,
+      ),
+    );
+
+    if (entries.isEmpty) {
+      return const CalmCard(
+        padding: EdgeInsets.all(24),
+        child: Center(
+          child: Text(
+            'Your priority stack is clear — add a Task or Habit to stack up.',
+            style: TextStyle(color: Colors.grey, fontSize: 13),
+          ),
+        ),
+      );
+    }
+
+    final remainingCount = entries.where((e) => !e.isDone).length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Text(
+            'UNIFIED PRIORITY STACK • $remainingCount REMAINING FIRST',
+            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 1.0, color: Colors.grey),
+          ),
+        ),
+        ...entries.map((e) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: CalmCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              onTap: e.task != null ? () => _openTaskEditSheet(context, e.task!) : null,
+              child: Row(
+                children: [
+                  GestureDetector(
+                    onTap: () {
+                      if (e.task != null) {
+                        context.read<PlannerCubit>().toggleTaskStatus(e.task!);
+                      } else if (e.habit != null) {
+                        _toggleHabitQuick(context, e.habit!.habit.id);
+                      }
+                    },
+                    child: Icon(
+                      e.isDone ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                      size: 21,
+                      color: e.isDone ? primaryColor : Colors.grey,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                              decoration: BoxDecoration(
+                                color: (e.isTask ? const Color(0xFF4C759A) : primaryColor).withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(5),
+                              ),
+                              child: Text(
+                                e.isTask ? 'TASK' : 'HABIT',
+                                style: TextStyle(
+                                  fontSize: 8.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: e.isTask ? const Color(0xFF4C759A) : primaryColor,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                e.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  decoration: e.isDone ? TextDecoration.lineThrough : null,
+                                  color: e.isDone ? Colors.grey : null,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            PriorityChip(priority: e.priority),
+                            ItemStatusChip(
+                              status: e.isDone ? TaskStatus.completed : e.status,
+                              compact: true,
+                              onTap: !e.isDone
+                                  ? () async {
+                                      if (e.task != null) {
+                                        await context.read<PlannerCubit>().cycleTaskWorkflowStatus(e.task!);
+                                      } else if (e.habit != null && sl.isRegistered<HabitRepository>()) {
+                                        final h = e.habit!.habit;
+                                        await sl<HabitRepository>().saveHabit(
+                                          h.copyWith(status: h.status.nextWorkflowState),
+                                        );
+                                        if (mounted) setState(() {});
+                                      }
+                                    }
+                                  : null,
+                            ),
+                            if (e.task != null)
+                              EmbeddedAttachmentsStrip(
+                                attachments: e.task!.attachments,
+                                connectedNoteIds: e.task!.connectedNoteIds,
+                                urlLink: e.task!.urlLink,
+                                compact: true,
+                              )
+                            else if (e.habit != null)
+                              EmbeddedAttachmentsStrip(
+                                attachments: e.habit!.habit.attachments,
+                                connectedNoteIds: e.habit!.habit.connectedNoteIds,
+                                compact: true,
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (!e.isDone) ...[
+                    IconButton(
+                      tooltip: 'Move to top of stack',
+                      icon: const Icon(Icons.vertical_align_top_rounded, size: 17),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () async {
+                        if (e.task != null) {
+                          await context.read<PlannerCubit>().moveTaskToTopOfStack(e.task!);
+                        } else if (e.habit != null && sl.isRegistered<HabitRepository>()) {
+                          final h = e.habit!.habit;
+                          await sl<HabitRepository>().saveHabit(h.copyWith(stackOrder: -999));
+                          if (mounted) setState(() {});
+                        }
+                      },
+                    ),
+                    IconButton(
+                      tooltip: 'Start ${e.pomodoroMins}m Pomodoro',
+                      icon: Icon(Icons.timer_outlined, size: 19, color: primaryColor),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        if (e.task != null) {
+                          _focusTask(e.task!);
+                        } else {
+                          _focusHabitQuick(e.title, e.pomodoroMins);
+                        }
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  Future<void> _scheduleTaskToHour(BuildContext context, TaskItem task, int hour) async {
+    final cubit = context.read<PlannerCubit>();
+    final hhmm = '${hour.toString().padLeft(2, '0')}:00';
+    await sl<PlannerRepository>().saveTask(task.copyWith(dueTime: hhmm));
+    if (mounted) cubit.loadDate(_currentDate);
+  }
+
+  Future<void> _autoScheduleDay(BuildContext context, List<TaskItem> tasks) async {
+    final cubit = context.read<PlannerCubit>();
+    final updates = PlannerScheduleHelper.autoScheduleTasksIntoFreeHours(tasks);
+    if (updates.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No unscheduled tasks or free slots left to auto-plan.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    final repo = sl<PlannerRepository>();
+    for (final updated in updates) {
+      await repo.saveTask(updated);
+    }
+    if (!mounted) return;
+    cubit.loadDate(_currentDate);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Auto-scheduled ${updates.length} tasks across open hours!'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
   Future<void> _pickTaskTimeBlock(TaskItem task) async {
-    final initial = _parseDueHourMinute(task.dueTime) ?? const TimeOfDay(hour: 9, minute: 0);
+    final initial = PlannerScheduleHelper.parseDueHourMinute(task.dueTime) ??
+        const TimeOfDay(hour: 9, minute: 0);
     final picked = await showTimePicker(context: context, initialTime: initial);
     if (picked == null || !mounted) return;
     final hhmm = '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
@@ -765,177 +1312,100 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
     }
   }
 
-  static TimeOfDay? _parseDueHourMinute(String? due) {
-    if (due == null || due.trim().isEmpty) return null;
-    final lower = due.trim().toLowerCase();
-    final m = RegExp(r'^(\d{1,2})(?::(\d{2}))?(?:\s*(am|pm))?$').firstMatch(lower);
-    if (m != null && (m.group(2) != null || m.group(3) != null)) {
-      var h = int.tryParse(m.group(1)!) ?? 9;
-      final min = int.tryParse(m.group(2) ?? '0') ?? 0;
-      final ampm = m.group(3);
-      if (ampm == 'pm' && h < 12) h += 12;
-      if (ampm == 'am' && h == 12) h = 0;
-      return TimeOfDay(hour: h.clamp(0, 23), minute: min.clamp(0, 59));
-    }
-    return null;
+  Future<void> _quickAddMilestone(Goal goal) async {
+    final ctrl = TextEditingController();
+    final stepTitle = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Add Milestone Step', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(
+            hintText: 'Next step for "${goal.title}"...',
+          ),
+          onSubmitted: (v) => Navigator.of(ctx).pop(v),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+            child: const Text('Add Step'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (stepTitle == null || stepTitle.trim().isEmpty) return;
+    final next = GoalMilestone(
+      id: const Uuid().v4(),
+      goalId: goal.id,
+      title: stepTitle.trim(),
+      sortOrder: goal.milestones.length,
+    );
+    final updated = goal.copyWith(
+      milestones: [...goal.milestones, next],
+      updatedAt: DateTime.now(),
+    );
+    await _goalRepo.saveGoal(updated);
+    _loadGoals();
   }
 
-  Widget _buildTimeBlocksView(List<TaskItem> tasks, Color primaryColor, bool isDark) {
-    final Map<int, List<TaskItem>> byHour = {};
-    final List<TaskItem> unscheduled = [];
-
-    for (final t in tasks) {
-      final parsed = _parseDueHourMinute(t.dueTime);
-      if (parsed == null) {
-        unscheduled.add(t);
-      } else {
-        byHour.putIfAbsent(parsed.hour, () => []).add(t);
-      }
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (unscheduled.isNotEmpty) ...[
-          const Text(
-            'UNSCHEDULED BACKLOG (TAP CLOCK TO BLOCK)',
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.0, color: Colors.grey),
+  List<Widget> _renderGoalCards(List<Goal> items) {
+    return items
+        .map(
+          (g) => GoalCard(
+            goal: g,
+            onToggleMilestone: (mId) async {
+              await _goalRepo.toggleMilestone(g.id, mId);
+              _loadGoals();
+            },
+            onAddMilestone: () => _quickAddMilestone(g),
+            onEdit: () async {
+              final updated = await showDialog<Goal>(
+                context: context,
+                builder: (ctx) => GoalFormDialog(goal: g),
+              );
+              if (updated != null) {
+                await _goalRepo.saveGoal(updated);
+                _loadGoals();
+              }
+            },
+            onDelete: () async {
+              await _goalRepo.deleteGoal(g.id);
+              GlobalUndoService().record(
+                label: 'Deleted goal "${g.title}"',
+                undoAction: () async {
+                  await _goalRepo.saveGoal(g);
+                  _loadGoals();
+                },
+              );
+              _loadGoals();
+            },
           ),
-          const SizedBox(height: 8),
-          ...unscheduled.map(
-            (t) => CalmCard(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          t.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            decoration: t.isCompleted ? TextDecoration.lineThrough : null,
-                          ),
-                        ),
-                        Text('${t.estimatedDurationMinutes}m estimate',
-                            style: const TextStyle(fontSize: 11, color: Colors.grey)),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.schedule, size: 18),
-                    tooltip: 'Assign Time Block',
-                    onPressed: () => _pickTaskTimeBlock(t),
-                  ),
-                  if (!t.isCompleted)
-                    IconButton(
-                      icon: Icon(Icons.play_circle_outline, size: 19, color: primaryColor),
-                      tooltip: 'Focus on Task',
-                      onPressed: () => _focusTask(t),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-        ],
-        const Text(
-          'DAILY TIME BLOCKS (06:00 – 22:00)',
-          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.0, color: Colors.grey),
-        ),
-        const SizedBox(height: 8),
-        for (int hour = 6; hour <= 22; hour++)
-          Container(
-            margin: const EdgeInsets.only(bottom: 6),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: (byHour[hour]?.isNotEmpty ?? false)
-                  ? primaryColor.withValues(alpha: 0.08)
-                  : (isDark ? CalmColors.darkSurfaceInset : CalmColors.lightSurfaceInset).withValues(alpha: 0.55),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: (byHour[hour]?.isNotEmpty ?? false)
-                    ? primaryColor.withValues(alpha: 0.35)
-                    : Colors.transparent,
-              ),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: 52,
-                  child: Text(
-                    '${hour.toString().padLeft(2, '0')}:00',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: (byHour[hour]?.isNotEmpty ?? false) ? primaryColor : Colors.grey,
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: (byHour[hour] == null || byHour[hour]!.isEmpty)
-                      ? const Text('Open focus slot',
-                          style: TextStyle(fontSize: 11, color: Colors.grey))
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: byHour[hour]!.map((t) {
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 4),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      '${t.title} (${t.estimatedDurationMinutes}m)',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        decoration: t.isCompleted ? TextDecoration.lineThrough : null,
-                                      ),
-                                    ),
-                                  ),
-                                  InkWell(
-                                    onTap: () => _pickTaskTimeBlock(t),
-                                    child: const Padding(
-                                      padding: EdgeInsets.symmetric(horizontal: 4),
-                                      child: Icon(Icons.schedule, size: 15, color: Colors.grey),
-                                    ),
-                                  ),
-                                  if (!t.isCompleted)
-                                    InkWell(
-                                      onTap: () => _focusTask(t),
-                                      child: Padding(
-                                        padding: const EdgeInsets.only(left: 4),
-                                        child: Icon(Icons.play_circle_filled, size: 17, color: primaryColor),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                ),
-              ],
-            ),
-          ),
-      ],
-    );
+        )
+        .toList();
   }
 
   Widget _buildWeeklyGoalsView(Color primaryColor) {
     final weekly = _goals.where((g) => g.timeframe == GoalTimeframe.weekly).toList();
     final custom = _goals.where((g) => g.timeframe == GoalTimeframe.custom).toList();
     final isMobile = MediaQuery.sizeOf(context).width < 800;
+    final now = DateTime.now();
+    final daysLeftInWeek = 7 - now.weekday;
 
     return ListView(
       padding: EdgeInsets.fromLTRB(20, 16, 20, isMobile ? 96 : 32),
       children: [
+        GoalsMomentumBanner(
+          title: 'WEEKLY TRAJECTORY',
+          subtitle: 'Pace forecast & milestone progress across active sprints',
+          goals: [...weekly, ...custom],
+          daysRemainingInPeriod: daysLeftInWeek,
+          periodUnitLabel: 'week',
+        ),
+        const SizedBox(height: 14),
+
         // Smart Assistant Sunday Focus Contract Card
         CalmCard(
           padding: const EdgeInsets.all(14),
@@ -943,9 +1413,9 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
           borderColor: CalmColors.lightLavender.withValues(alpha: 0.4),
           child: Row(
             children: [
-              const Icon(Icons.workspace_premium_outlined, color: CalmColors.lightLavender, size: 24),
+              Icon(Icons.workspace_premium_outlined, color: CalmColors.lightLavender, size: 24),
               const SizedBox(width: 12),
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -953,7 +1423,7 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
                       'SUNDAY FOCUS CONTRACT',
                       style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.8, color: CalmColors.lightLavender),
                     ),
-                    Text(
+                    const Text(
                       'Assistant draft: 3 non-negotiable strategic anchors for the week.',
                       style: TextStyle(fontSize: 12),
                     ),
@@ -1030,24 +1500,7 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
             ),
           )
         else
-          ...custom.map((g) => GoalCard(
-                goal: g,
-                onToggleMilestone: (mId) async {
-                  await _goalRepo.toggleMilestone(g.id, mId);
-                  _loadGoals();
-                },
-                onEdit: () async {
-                  final updated = await showDialog<Goal>(context: context, builder: (ctx) => GoalFormDialog(goal: g));
-                  if (updated != null) {
-                    await _goalRepo.saveGoal(updated);
-                    _loadGoals();
-                  }
-                },
-                onDelete: () async {
-                  await _goalRepo.deleteGoal(g.id);
-                  _loadGoals();
-                },
-              )),
+          ..._renderGoalCards(custom),
         const SizedBox(height: 20),
 
         Row(
@@ -1078,24 +1531,7 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
             ),
           )
         else
-          ...weekly.map((g) => GoalCard(
-                goal: g,
-                onToggleMilestone: (mId) async {
-                  await _goalRepo.toggleMilestone(g.id, mId);
-                  _loadGoals();
-                },
-                onEdit: () async {
-                  final updated = await showDialog<Goal>(context: context, builder: (ctx) => GoalFormDialog(goal: g));
-                  if (updated != null) {
-                    await _goalRepo.saveGoal(updated);
-                    _loadGoals();
-                  }
-                },
-                onDelete: () async {
-                  await _goalRepo.deleteGoal(g.id);
-                  _loadGoals();
-                },
-              )),
+          ..._renderGoalCards(weekly),
       ],
     );
   }
@@ -1103,10 +1539,22 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
   Widget _buildMonthlyCalendarView(Color primaryColor, bool isDark) {
     final monthly = _goals.where((g) => g.timeframe == GoalTimeframe.monthly).toList();
     final isMobile = MediaQuery.sizeOf(context).width < 800;
+    final now = DateTime.now();
+    final monthEnd = DateTime(now.year, now.month + 1, 0);
+    final daysLeftInMonth = monthEnd.day - now.day;
 
     return ListView(
       padding: EdgeInsets.fromLTRB(20, 16, 20, isMobile ? 96 : 32),
       children: [
+        GoalsMomentumBanner(
+          title: 'MONTHLY HORIZON',
+          subtitle: 'Macro outcomes & multi-week milestone execution',
+          goals: monthly,
+          daysRemainingInPeriod: daysLeftInMonth,
+          periodUnitLabel: 'month',
+        ),
+        const SizedBox(height: 14),
+
         // Monthly Calendar
         CalmCard(
           padding: const EdgeInsets.all(12),
@@ -1122,7 +1570,7 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
             },
             calendarStyle: CalendarStyle(
               todayDecoration: BoxDecoration(
-                color: primaryColor.withOpacity(0.3),
+                color: primaryColor.withValues(alpha: 0.3),
                 shape: BoxShape.circle,
               ),
               selectedDecoration: BoxDecoration(
@@ -1160,24 +1608,7 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
             ),
           )
         else
-          ...monthly.map((g) => GoalCard(
-                goal: g,
-                onToggleMilestone: (mId) async {
-                  await _goalRepo.toggleMilestone(g.id, mId);
-                  _loadGoals();
-                },
-                onEdit: () async {
-                  final updated = await showDialog<Goal>(context: context, builder: (ctx) => GoalFormDialog(goal: g));
-                  if (updated != null) {
-                    await _goalRepo.saveGoal(updated);
-                    _loadGoals();
-                  }
-                },
-                onDelete: () async {
-                  await _goalRepo.deleteGoal(g.id);
-                  _loadGoals();
-                },
-              )),
+          ..._renderGoalCards(monthly),
       ],
     );
   }

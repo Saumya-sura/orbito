@@ -15,11 +15,11 @@ class OrbitoTasksWidgetProvider : HomeWidgetProvider() {
         appWidgetIds: IntArray,
         widgetData: SharedPreferences
     ) {
-        val countText = widgetData.getString("tasks_count_text", "0/0 Done")
-        val progressPercent = widgetData.getInt("tasks_progress_percent", 0)
+        val countText = OrbitoWidgetSafe.readString(widgetData, "tasks_count_text", "0/0 Done")
+        val progressPercent = OrbitoWidgetSafe.readInt(widgetData, "tasks_progress_percent", 0).coerceIn(0, 100)
 
-        for (appWidgetId in appWidgetIds) {
-            val filter = widgetData.getString("task_filter_$appWidgetId", "all") ?: "all"
+        OrbitoWidgetSafe.updateIdsSafely("Tasks", appWidgetIds) { appWidgetId ->
+            val filter = OrbitoWidgetSafe.readString(widgetData, "task_filter_$appWidgetId", "all")
             val titleLabel = if (filter != "all") {
                 "ORBITO • PRIORITIES [${filter.uppercase()}]"
             } else {
@@ -38,20 +38,17 @@ class OrbitoTasksWidgetProvider : HomeWidgetProvider() {
 
                 setRemoteAdapter(R.id.widget_tasks_list, serviceIntent)
                 setEmptyView(R.id.widget_tasks_list, R.id.widget_tasks_empty)
-                setPendingIntentTemplate(
-                    R.id.widget_tasks_list,
-                    OrbitoWidgetIntents.backgroundTemplate(context, 4102)
-                )
+                OrbitoWidgetIntents.backgroundTemplate(context, 4102)
+                    ?.let { setPendingIntentTemplate(R.id.widget_tasks_list, it) }
 
-                val openPlannerIntent = OrbitoWidgetIntents.activity(context, "orbito://planner")
-                setOnClickPendingIntent(R.id.widget_tasks_container, openPlannerIntent)
-                setOnClickPendingIntent(R.id.widget_tasks_header, openPlannerIntent)
-                setOnClickPendingIntent(R.id.widget_tasks_empty, openPlannerIntent)
+                OrbitoWidgetIntents.activity(context, "orbito://planner")?.let { openPlannerIntent ->
+                    setOnClickPendingIntent(R.id.widget_tasks_container, openPlannerIntent)
+                    setOnClickPendingIntent(R.id.widget_tasks_header, openPlannerIntent)
+                    setOnClickPendingIntent(R.id.widget_tasks_empty, openPlannerIntent)
+                }
 
-                setOnClickPendingIntent(
-                    R.id.widget_tasks_refresh,
-                    OrbitoWidgetIntents.background(context, "orbito://bg/refresh")
-                )
+                OrbitoWidgetIntents.background(context, "orbito://bg/refresh")
+                    ?.let { setOnClickPendingIntent(R.id.widget_tasks_refresh, it) }
             }
             appWidgetManager.updateAppWidget(appWidgetId, views)
             appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_tasks_list)

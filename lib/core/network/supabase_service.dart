@@ -13,6 +13,47 @@ class SupabaseService {
   );
   static const String defaultAnonKey = defaultPublishableKey;
 
+  static const Map<String, List<String>> optionalColumnsByTable = {
+    'focus_sessions': ['focus_quality'],
+    'habits': [
+      'priority',
+      'status',
+      'pomodoro_minutes',
+      'attachments',
+      'connected_note_ids',
+      'stack_order',
+    ],
+    'tasks': [
+      'attachments',
+      'pomodoro_minutes',
+      'stack_order',
+    ],
+  };
+
+  /// Upserts [data] to [table], retrying without optional schema-extension columns if
+  /// the remote PostgREST schema has not yet applied optional migrations (`PGRST204`).
+  static Future<void> upsertWithOptionalColumnFallback(
+    SupabaseClient client,
+    String table,
+    Map<String, dynamic> data,
+  ) async {
+    try {
+      await client.from(table).upsert(data);
+    } catch (e) {
+      final optCols = optionalColumnsByTable[table];
+      final msg = e.toString();
+      final missingOpt = optCols != null &&
+          (msg.contains('PGRST204') ||
+              optCols.any((c) => msg.contains(c) && data.containsKey(c)));
+      if (!missingOpt) rethrow;
+      final fallback = Map<String, dynamic>.from(data);
+      for (final c in optCols) {
+        fallback.remove(c);
+      }
+      await client.from(table).upsert(fallback);
+    }
+  }
+
   bool _isInitialized = false;
   bool get isInitialized => _isInitialized;
 

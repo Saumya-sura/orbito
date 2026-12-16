@@ -16,22 +16,30 @@ class NextBestActionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    const accentGreen = Color(0xFF8EAA97);
+    final spec = context.orbitoTheme;
+    final p = spec.palette;
+    final accent = p.primary;
 
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF131815) : const Color(0xFFF4F6F4),
-        borderRadius: BorderRadius.circular(18),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.alphaBlend(p.glowStart, p.usesGlass ? p.glassSurface : p.surface),
+            Color.alphaBlend(p.glowEnd, p.surface),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(p.cardRadius),
         border: Border.all(
-          color: isDark ? accentGreen.withValues(alpha: 0.35) : accentGreen.withValues(alpha: 0.5),
+          color: accent.withValues(alpha: spec.isDark ? 0.38 : 0.32),
           width: 1.2,
         ),
         boxShadow: [
           BoxShadow(
-            color: accentGreen.withValues(alpha: 0.08),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
+            color: accent.withValues(alpha: 0.10),
+            blurRadius: 18,
+            offset: const Offset(0, 5),
           ),
         ],
       ),
@@ -45,11 +53,11 @@ class NextBestActionCard extends StatelessWidget {
               Container(
                 width: 8,
                 height: 8,
-                decoration: const BoxDecoration(
-                  color: accentGreen,
+                decoration: BoxDecoration(
+                  color: accent,
                   shape: BoxShape.circle,
                   boxShadow: [
-                    BoxShadow(color: accentGreen, blurRadius: 6, spreadRadius: 1),
+                    BoxShadow(color: accent, blurRadius: 6, spreadRadius: 1),
                   ],
                 ),
               ),
@@ -57,13 +65,13 @@ class NextBestActionCard extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: accentGreen.withValues(alpha: 0.15),
+                  color: accent.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
                   recommendation.impactBadge,
-                  style: const TextStyle(
-                    color: accentGreen,
+                  style: TextStyle(
+                    color: accent,
                     fontSize: 10,
                     fontWeight: FontWeight.bold,
                     letterSpacing: 0.9,
@@ -97,12 +105,12 @@ class NextBestActionCard extends StatelessWidget {
           ),
           const SizedBox(height: 4),
 
-          // Jarvis Rationale
+          // Action Rationale
           Text(
             recommendation.rationale,
             style: TextStyle(
               fontSize: 12,
-              color: isDark ? CalmColors.darkTextMuted : CalmColors.lightTextMuted,
+              color: p.textMuted,
               height: 1.35,
             ),
           ),
@@ -117,8 +125,8 @@ class NextBestActionCard extends StatelessWidget {
                   icon: const Icon(Icons.play_arrow_rounded, size: 18),
                   label: const Text('Start Focus Sprint', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF3D5A45),
-                    foregroundColor: const Color(0xFFD4E5D9),
+                    backgroundColor: accent,
+                    foregroundColor: p.onPrimary,
                     elevation: 0,
                     padding: const EdgeInsets.symmetric(vertical: 10),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -133,10 +141,8 @@ class NextBestActionCard extends StatelessWidget {
                   icon: const Icon(Icons.article_outlined, size: 14),
                   label: const Text('Dossier', style: TextStyle(fontSize: 12)),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: isDark ? CalmColors.darkTextMain : CalmColors.lightTextMain,
-                    side: BorderSide(
-                      color: isDark ? const Color(0xFF2C3930) : const Color(0xFFD2D0C8),
-                    ),
+                    foregroundColor: p.textMain,
+                    side: BorderSide(color: p.border),
                     padding: const EdgeInsets.symmetric(vertical: 10),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   ),

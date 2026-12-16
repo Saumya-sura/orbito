@@ -35,6 +35,7 @@ enum Priority {
 enum TaskStatus {
   notStarted,
   inProgress,
+  blocked,
   completed,
   cancelled;
 
@@ -44,10 +45,42 @@ enum TaskStatus {
         return 'Not Started';
       case TaskStatus.inProgress:
         return 'In Progress';
+      case TaskStatus.blocked:
+        return 'Blocked';
       case TaskStatus.completed:
         return 'Completed';
       case TaskStatus.cancelled:
         return 'Cancelled';
+    }
+  }
+
+  /// Cycles active workflow states (Not Started -> In Progress -> Blocked -> Not Started).
+  TaskStatus get nextWorkflowState {
+    switch (this) {
+      case TaskStatus.notStarted:
+        return TaskStatus.inProgress;
+      case TaskStatus.inProgress:
+        return TaskStatus.blocked;
+      case TaskStatus.blocked:
+        return TaskStatus.notStarted;
+      case TaskStatus.completed:
+      case TaskStatus.cancelled:
+        return TaskStatus.notStarted;
+    }
+  }
+
+  /// Ranking within incomplete items: In Progress (0) -> Not Started (1) -> Blocked (2).
+  int get activeSortRank {
+    switch (this) {
+      case TaskStatus.inProgress:
+        return 0;
+      case TaskStatus.notStarted:
+        return 1;
+      case TaskStatus.blocked:
+        return 2;
+      case TaskStatus.completed:
+      case TaskStatus.cancelled:
+        return 3;
     }
   }
 
@@ -56,6 +89,8 @@ enum TaskStatus {
       case 'in_progress':
       case 'inprogress':
         return TaskStatus.inProgress;
+      case 'blocked':
+        return TaskStatus.blocked;
       case 'completed':
         return TaskStatus.completed;
       case 'cancelled':
@@ -66,6 +101,55 @@ enum TaskStatus {
         return TaskStatus.notStarted;
     }
   }
+}
+
+/// Embedded file, web resource, or research artifact attached to a Task or Habit.
+class EmbeddedAttachment {
+  final String label;
+  final String url;
+  final String type; // 'link', 'research', 'doc', 'image', 'code'
+
+  const EmbeddedAttachment({
+    required this.label,
+    required this.url,
+    this.type = 'link',
+  });
+
+  Map<String, dynamic> toMap() {
+    return {
+      'label': label,
+      'url': url,
+      'type': type,
+    };
+  }
+
+  factory EmbeddedAttachment.fromMap(Map<String, dynamic> map) {
+    return EmbeddedAttachment(
+      label: map['label']?.toString() ?? map['url']?.toString() ?? 'Attachment',
+      url: map['url']?.toString() ?? '',
+      type: map['type']?.toString() ?? 'link',
+    );
+  }
+
+  static List<EmbeddedAttachment> parseList(dynamic raw) {
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((m) => EmbeddedAttachment.fromMap(Map<String, dynamic>.from(m)))
+        .where((a) => a.label.trim().isNotEmpty || a.url.trim().isNotEmpty)
+        .toList();
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EmbeddedAttachment &&
+          label == other.label &&
+          url == other.url &&
+          type == other.type;
+
+  @override
+  int get hashCode => Object.hash(label, url, type);
 }
 
 enum FrequencyType {
@@ -384,5 +468,37 @@ enum DayPart {
   static DayPart current([DateTime? now]) {
     final dt = now ?? DateTime.now();
     return fromHour(dt.hour);
+  }
+}
+
+/// Shared priority-and-completion sorter guaranteeing remaining items stack at the
+/// top (Top Priority -> Status -> Priority -> Stack Order) and completed sink down.
+class ItemStackSorter {
+  static int compare({
+    required bool aDone,
+    required bool bDone,
+    bool aTop = false,
+    bool bTop = false,
+    TaskStatus aStatus = TaskStatus.notStarted,
+    TaskStatus bStatus = TaskStatus.notStarted,
+    Priority aPriority = Priority.medium,
+    Priority bPriority = Priority.medium,
+    int aStackOrder = 0,
+    int bStackOrder = 0,
+    DateTime? aCreatedAt,
+    DateTime? bCreatedAt,
+  }) {
+    if (aDone != bDone) return aDone ? 1 : -1;
+    if (!aDone && aTop != bTop) return aTop ? -1 : 1;
+    final statusCmp = aStatus.activeSortRank.compareTo(bStatus.activeSortRank);
+    if (statusCmp != 0) return statusCmp;
+    final prioCmp = bPriority.index.compareTo(aPriority.index);
+    if (prioCmp != 0) return prioCmp;
+    final orderCmp = aStackOrder.compareTo(bStackOrder);
+    if (orderCmp != 0) return orderCmp;
+    if (aCreatedAt != null && bCreatedAt != null) {
+      return aCreatedAt.compareTo(bCreatedAt);
+    }
+    return 0;
   }
 }

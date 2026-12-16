@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/color_palette.dart';
 
+/// Signature modern card surface adapting to the active Orbito visual preset
+/// (frosted spatial glass, luminous hairline rims, and subtle ambient depth).
 class CalmCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
   final VoidCallback? onTap;
   final Color? backgroundColor;
   final Color? borderColor;
-  final double borderRadius;
+  final double? borderRadius;
+  final bool elevatedGlow;
 
   const CalmCard({
     super.key,
@@ -16,26 +19,59 @@ class CalmCard extends StatelessWidget {
     this.onTap,
     this.backgroundColor,
     this.borderColor,
-    this.borderRadius = 16,
+    this.borderRadius,
+    this.elevatedGlow = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bg = backgroundColor ?? (isDark ? CalmColors.darkSurface : CalmColors.lightSurface);
-    final border = borderColor ?? (isDark ? CalmColors.darkBorder : CalmColors.lightBorder);
+    final spec = context.orbitoTheme;
+    final p = spec.palette;
+    final radius = borderRadius ?? p.cardRadius;
+    final bg = backgroundColor ?? (p.usesGlass ? p.glassSurface : p.surface);
+    final border = borderColor ??
+        (elevatedGlow ? p.primary.withValues(alpha: spec.isDark ? 0.42 : 0.35) : p.border);
 
     final card = Container(
       padding: padding,
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(borderRadius),
-        border: Border.all(color: border, width: 1),
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(
+          color: border,
+          width: elevatedGlow ? 1.2 : 1.0,
+        ),
+        gradient: elevatedGlow
+            ? LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color.alphaBlend(p.glowStart, bg),
+                  Color.alphaBlend(p.glowEnd, bg),
+                ],
+              )
+            : (p.usesGlass && backgroundColor == null
+                ? LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Color.alphaBlend(
+                        p.specularRim.withValues(alpha: spec.isDark ? 0.08 : 0.35),
+                        bg,
+                      ),
+                      bg,
+                    ],
+                  )
+                : null),
         boxShadow: [
           BoxShadow(
-            color: isDark ? Colors.black.withOpacity(0.3) : const Color(0x081C1F1D),
-            blurRadius: 12,
-            offset: const Offset(0, 3),
+            color: spec.isDark
+                ? (elevatedGlow
+                    ? p.primary.withValues(alpha: 0.14)
+                    : Colors.black.withValues(alpha: 0.32))
+                : p.primary.withValues(alpha: elevatedGlow ? 0.10 : 0.045),
+            blurRadius: elevatedGlow ? 22 : 14,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
@@ -47,7 +83,7 @@ class CalmCard extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(borderRadius),
+          borderRadius: BorderRadius.circular(radius),
           child: card,
         ),
       );

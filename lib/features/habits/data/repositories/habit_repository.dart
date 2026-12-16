@@ -3,6 +3,9 @@ import '../../../../core/di/service_locator.dart';
 import '../../../../core/network/supabase_service.dart';
 import '../../../../core/storage/local_storage_service.dart';
 import '../../../../core/sync/sync_manager.dart';
+import '../../../../shared/models/common_enums.dart';
+import '../../../knowledge_base/data/repositories/note_repository.dart';
+import '../../../knowledge_base/domain/models/note.dart';
 import '../../domain/models/habit.dart';
 import '../../domain/models/habit_completion.dart';
 
@@ -36,7 +39,11 @@ class HabitRepository {
     if (_supabase.isInitialized && _supabase.isAuthenticated && _supabase.currentUser != null) {
       try {
         map['user_id'] = _supabase.currentUser!.id;
-        await _supabase.client!.from('habits').upsert(map);
+        await SupabaseService.upsertWithOptionalColumnFallback(
+          _supabase.client!,
+          'habits',
+          map,
+        );
       } catch (_) {
         await _storage.addToSyncQueue('habit_${habit.id}', {
           'table': 'habits',
@@ -101,12 +108,13 @@ class HabitRepository {
     return raw != null ? HabitCompletion.fromMap(raw) : null;
   }
 
-  Future<void> toggleCompletion({
+  Future<bool> toggleCompletion({
     required String habitId,
     required String dateStr,
     String? notes,
   }) async {
     final existing = getCompletion(habitId, dateStr);
+    bool completedNow = false;
 
     if (existing != null) {
       await _storage.removeCompletion(habitId, dateStr);
@@ -137,42 +145,123 @@ class HabitRepository {
         });
       }
     } else {
-      final completion = HabitCompletion(
-        id: const Uuid().v4(),
-        habitId: habitId,
-        completionDate: dateStr,
-        status: 'completed',
-        notes: notes,
-        completedAt: DateTime.now(),
+      completedNow = true;
+      await _upsertCompletion(
+        HabitCompletion(
+          id: const Uuid().v4(),
+          habitId: habitId,
+          completionDate: dateStr,
+          status: 'completed',
+          notes: notes,
+          completedAt: DateTime.now(),
+        ),
       );
+    }
+    _notifyChanged();
+    return completedNow;
+  }
 
-      final map = Map<String, dynamic>.from(completion.toMap());
-      await _storage.saveCompletion(habitId, dateStr, map);
+  /// Applies a Streak Freeze Shield for [dateStr] using `status: 'frozen'`.
+  Future<void> freezeDay({
+    required String habitId,
+    required String dateStr,
+    String? reason,
+  }) async {
+    final completion = HabitCompletion(
+      id: const Uuid().v4(),
+      habitId: habitId,
+      completionDate: dateStr,
+      status: 'frozen',
+      completedValue: 0,
+      notes: reason ?? 'Streak Shield active',
+      completedAt: DateTime.now(),
+    );
+    await _upsertCompletion(completion);
+    _notifyChanged();
+  }
 
-      if (_supabase.isInitialized && _supabase.isAuthenticated && _supabase.currentUser != null) {
-        try {
-          map['user_id'] = _supabase.currentUser!.id;
-          await _supabase.client!.from('habit_completions').upsert(
-                map,
-                onConflict: 'habit_id,completion_date,user_id',
-              );
-        } catch (_) {
-          await _storage.addToSyncQueue('comp_ups_${habitId}_$dateStr', {
-            'table': 'habit_completions',
-            'action': 'upsert',
-            'owner_id': _ownerKey,
-            'data': completion.toMap(),
-          });
-        }
+  /// Logs a habit completion with a 1-line Micro-Journal and mirrors it into a linked KB Habit Log note.
+  Future<void> logMicroJournal({
+    required Habit habit,
+    required String dateStr,
+    required String entry,
+  }) async {
+    final clean = entry.trim();
+    final existing = getCompletion(habit.id, dateStr);
+    final completion = HabitCompletion(
+      id: existing?.id ?? const Uuid().v4(),
+      habitId: habit.id,
+      completionDate: dateStr,
+      status: 'completed',
+      completedValue: 1,
+      notes: clean.isEmpty ? null : clean,
+      completedAt: DateTime.now(),
+    );
+    await _upsertCompletion(completion);
+
+    if (clean.isNotEmpty && sl.isRegistered<NoteRepository>()) {
+      final noteRepo = sl<NoteRepository>();
+      final logTitle = 'Habit Log: ${habit.title}';
+      final existingNote = noteRepo
+          .getAllNotes()
+          .where((n) => n.connectedHabitIds.contains(habit.id) || n.title == logTitle)
+          .firstOrNull;
+      final bullet = '- **[$dateStr]** $clean';
+      if (existingNote != null) {
+        final nextContent = existingNote.content.trim().isEmpty
+            ? bullet
+            : '${existingNote.content.trimRight()}\n$bullet';
+        await noteRepo.saveNote(
+          existingNote.copyWith(
+            content: nextContent,
+            connectedHabitIds: {...existingNote.connectedHabitIds, habit.id}.toList(),
+            updatedAt: DateTime.now(),
+          ),
+        );
       } else {
-        await _storage.addToSyncQueue('comp_ups_${habitId}_$dateStr', {
+        await noteRepo.saveNote(
+          Note(
+            id: const Uuid().v4(),
+            title: logTitle,
+            content: '> [!TIP] Habit Micro-Journal\n> Daily check-in reflections for ${habit.title}.\n\n$bullet',
+            noteType: NoteType.journal,
+            tags: const ['habit-log'],
+            connectedHabitIds: [habit.id],
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
+      }
+    }
+    _notifyChanged();
+  }
+
+  Future<void> _upsertCompletion(HabitCompletion completion) async {
+    final map = Map<String, dynamic>.from(completion.toMap());
+    await _storage.saveCompletion(completion.habitId, completion.completionDate, map);
+
+    if (_supabase.isInitialized && _supabase.isAuthenticated && _supabase.currentUser != null) {
+      try {
+        map['user_id'] = _supabase.currentUser!.id;
+        await _supabase.client!.from('habit_completions').upsert(
+              map,
+              onConflict: 'habit_id,completion_date,user_id',
+            );
+      } catch (_) {
+        await _storage.addToSyncQueue('comp_ups_${completion.habitId}_${completion.completionDate}', {
           'table': 'habit_completions',
           'action': 'upsert',
           'owner_id': _ownerKey,
           'data': completion.toMap(),
         });
       }
+    } else {
+      await _storage.addToSyncQueue('comp_ups_${completion.habitId}_${completion.completionDate}', {
+        'table': 'habit_completions',
+        'action': 'upsert',
+        'owner_id': _ownerKey,
+        'data': completion.toMap(),
+      });
     }
-    _notifyChanged();
   }
 }

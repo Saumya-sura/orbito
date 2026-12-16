@@ -5,7 +5,10 @@ import '../../../../core/di/service_locator.dart';
 import '../../../../core/storage/local_storage_service.dart';
 import '../../../../core/theme/color_palette.dart';
 import '../../../../shared/models/common_enums.dart';
+import '../../../../shared/widgets/attachment_research_section.dart';
 import '../../../../shared/widgets/calm_card.dart';
+import '../../../../shared/widgets/orbito_ambient_canvas.dart';
+import '../../../../shared/widgets/orbito_logo_mark.dart';
 import '../../../../shared/widgets/day_part_badge.dart';
 import '../../../../shared/widgets/priority_chip.dart';
 import '../../../../shared/widgets/section_header.dart';
@@ -20,16 +23,18 @@ import 'package:orbito/features/habits/domain/models/habit_completion.dart';
 import 'package:orbito/features/habits/domain/services/streak_calculator.dart';
 import 'package:orbito/features/planner/domain/models/task_item.dart';
 import 'package:orbito/features/assistant/domain/services/voice_briefing_generator.dart';
+import 'package:orbito/features/insights/presentation/widgets/standup_worklog_sheet.dart';
 import 'package:orbito/features/assistant/presentation/widgets/audio_briefing_player_sheet.dart';
-import 'package:orbito/features/assistant/presentation/widgets/jarvis_console_dialog.dart';
 import 'package:orbito/features/assistant/presentation/widgets/voice_capture_sheet.dart';
 import 'package:orbito/features/assistant/domain/models/ghost_task.dart';
 import 'package:orbito/features/assistant/domain/services/next_best_action_engine.dart';
 import 'package:orbito/features/assistant/presentation/widgets/ghost_task_triage_dialog.dart';
 import 'package:orbito/features/assistant/presentation/widgets/next_best_action_card.dart';
 import 'package:orbito/features/assistant/presentation/widgets/pre_task_dossier_sheet.dart';
-import 'package:orbito/features/assistant/presentation/widgets/jarvis_focus_sprint_dialog.dart';
+import 'package:orbito/features/assistant/presentation/widgets/focus_sprint_dialog.dart';
 import 'package:orbito/features/goals/data/repositories/goal_repository.dart';
+import 'package:orbito/features/goals/domain/models/goal.dart';
+import 'package:orbito/features/goals/domain/services/goal_progress_linker.dart';
 import 'package:orbito/features/habits/data/repositories/habit_repository.dart';
 import 'package:orbito/features/knowledge_base/data/repositories/note_repository.dart';
 import 'package:orbito/features/planner/data/repositories/planner_repository.dart';
@@ -39,7 +44,7 @@ import '../../../../core/network/supabase_service.dart';
 import '../../../../core/services/app_preferences_controller.dart';
 import '../../../../core/services/focus_alarm_service.dart';
 import '../../../../core/services/home_widget_service.dart';
-import '../../../../core/services/jarvis_voice_service.dart';
+import '../../../../core/services/voice_speech_service.dart';
 import '../../../../core/sync/sync_manager.dart';
 import '../../../../shared/widgets/quick_capture_dialog.dart';
 import '../../../settings/presentation/widgets/cloud_auth_dialog.dart';
@@ -116,11 +121,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   void _handleInitialAction(String? action) {
     if (!mounted || action == null) return;
-    if (action == 'jarvis') {
-      _openJarvisConsole(autoStartListening: false);
-    } else if (action == 'jarvis_listen') {
-      _openJarvisConsole(autoStartListening: true);
-    } else if (action == 'voice_capture') {
+    if (action == 'voice_capture') {
       showModalBottomSheet(
         context: context,
         isScrollControlled: true,
@@ -137,6 +138,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         backgroundColor: Colors.transparent,
         builder: (ctx) => const QuickCaptureDialog(),
       );
+    } else if (action == 'briefing') {
+      _openAudioBriefing();
+    } else if (action == 'worklog') {
+      StandupWorklogSheet.show(context);
     }
   }
 
@@ -233,7 +238,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           actions: [
             TextButton.icon(
-              onPressed: () => JarvisVoiceService().speak(digestText),
+              onPressed: () => VoiceSpeechService().speak(digestText),
               icon: const Icon(Icons.volume_up, size: 16),
               label: const Text('Speak'),
             ),
@@ -313,13 +318,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _toggleHabit(String habitId) async {
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    bool completedNow = false;
     if (sl.isRegistered<HabitRepository>()) {
-      await sl<HabitRepository>().toggleCompletion(habitId: habitId, dateStr: today);
+      completedNow = await sl<HabitRepository>().toggleCompletion(habitId: habitId, dateStr: today);
     } else {
       final existing = _storage.getCompletion(habitId, today);
       if (existing != null) {
         await _storage.removeCompletion(habitId, today);
       } else {
+        completedNow = true;
         await _storage.saveCompletion(habitId, today, {
           'id': const Uuid().v4(),
           'habit_id': habitId,
@@ -328,6 +335,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           'completed_at': DateTime.now().toIso8601String(),
         });
       }
+    }
+    if (completedNow) {
+      await GoalProgressLinker.advanceGoalsForCompletedHabit(habitId);
     }
     _loadData();
   }
@@ -343,22 +353,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     if (sl.isRegistered<PlannerRepository>()) {
       await sl<PlannerRepository>().saveTask(updated);
+      if (newStatus == TaskStatus.completed) {
+        await sl<PlannerRepository>().scheduleNextRecurrenceIfNeeded(updated);
+      }
     } else {
       await _storage.saveTask(updated.id, updated.toMap());
     }
+    if (newStatus == TaskStatus.completed) {
+      await GoalProgressLinker.advanceGoalForCompletedTask(updated);
+    }
     _loadData();
-  }
-
-  void _openJarvisConsole({bool autoStartListening = false}) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => JarvisConsoleDialog(
-        onStateModified: _loadData,
-        autoStartListening: autoStartListening,
-      ),
-    );
   }
 
   void _openAudioBriefing() {
@@ -370,6 +374,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final allFocus = sl.isRegistered<FocusRepository>()
         ? sl<FocusRepository>().getAllSessions()
         : <FocusSession>[];
+    final activeGoals = sl.isRegistered<GoalRepository>()
+        ? sl<GoalRepository>()
+            .getAllGoals()
+            .where((g) => g.status == GoalStatus.active)
+            .toList()
+        : <Goal>[];
 
     final script = now.hour < 18
         ? VoiceBriefingGenerator.generateMorningBriefing(
@@ -379,6 +389,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             scheduledHabits: allHabits,
             todayCompletions: allCompletions,
             focusSessions: allFocus,
+            activeGoals: activeGoals,
           )
         : VoiceBriefingGenerator.generateEveningDebrief(
             userName: AppPreferencesController().displayName,
@@ -450,7 +461,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => JarvisFocusSprintDialog(
+      builder: (ctx) => FocusSprintDialog(
         taskTitle: task.title,
         sprintMinutes: task.estimatedDurationMinutes > 0 ? task.estimatedDurationMinutes : 45,
       ),
@@ -534,47 +545,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildJarvisTriggerPill() {
-    return InkWell(
-      onTap: _openJarvisConsole,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: const Color(0xFF131815),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFF8EAA97).withValues(alpha: 0.4)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 7,
-              height: 7,
-              decoration: const BoxDecoration(
-                color: Color(0xFF8EAA97),
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(color: Color(0xFF8EAA97), blurRadius: 6, spreadRadius: 1),
-                ],
-              ),
-            ),
-            const SizedBox(width: 6),
-            const Text(
-              'JARVIS',
-              style: TextStyle(
-                color: Color(0xFF8EAA97),
-                fontSize: 10,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 1.1,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
@@ -601,8 +571,53 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final completedItems = completedHabits + completedTasks;
     final progress = totalItems > 0 ? (completedItems / totalItems) : 0.0;
 
-    // Top 3 Priorities
-    final priorities = _todayTasks.where((t) => t['is_top_priority'] == true).take(3).toList();
+    // Top Priorities & Stacked Pending-First Ordering
+    final sortedPriorityMaps = _todayTasks
+        .where((t) => t['is_top_priority'] == true)
+        .toList()
+      ..sort((a, b) {
+        final ta = TaskItem.fromMap(a);
+        final tb = TaskItem.fromMap(b);
+        return ItemStackSorter.compare(
+          aDone: ta.isCompleted,
+          bDone: tb.isCompleted,
+          aTop: ta.isTopPriority,
+          bTop: tb.isTopPriority,
+          aStatus: ta.status,
+          bStatus: tb.status,
+          aPriority: ta.priority,
+          bPriority: tb.priority,
+          aStackOrder: ta.stackOrder,
+          bStackOrder: tb.stackOrder,
+          aCreatedAt: ta.createdAt,
+          bCreatedAt: tb.createdAt,
+        );
+      });
+    final priorities = sortedPriorityMaps.take(3).toList();
+
+    final sortedHabits = List<Map<String, dynamic>>.from(_habits)
+      ..sort((a, b) {
+        final ha = Habit.fromMap(a);
+        final hb = Habit.fromMap(b);
+        final aComp = _todayCompletions.where((c) => c['habit_id'] == ha.id).firstOrNull;
+        final bComp = _todayCompletions.where((c) => c['habit_id'] == hb.id).firstOrNull;
+        final aDone = aComp?['status']?.toString() == 'completed' || (aComp != null && aComp['status'] == null);
+        final bDone = bComp?['status']?.toString() == 'completed' || (bComp != null && bComp['status'] == null);
+        return ItemStackSorter.compare(
+          aDone: aDone,
+          bDone: bDone,
+          aTop: ha.priority == Priority.urgent || ha.priority == Priority.high,
+          bTop: hb.priority == Priority.urgent || hb.priority == Priority.high,
+          aStatus: ha.status,
+          bStatus: hb.status,
+          aPriority: ha.priority,
+          bPriority: hb.priority,
+          aStackOrder: ha.stackOrder,
+          bStackOrder: hb.stackOrder,
+          aCreatedAt: ha.createdAt,
+          bCreatedAt: hb.createdAt,
+        );
+      });
 
     // Advanced Assistant: Next Best Action & Ghost Tasks
     final taskObjects = _todayTasks.map((t) => TaskItem.fromMap(t)).toList();
@@ -613,6 +628,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
 
     return Scaffold(
+      backgroundColor: context.orbitoScaffoldBg,
       body: SafeArea(
         child: RefreshIndicator(
           onRefresh: () async => _loadData(),
@@ -624,6 +640,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
               if (isCompactMobile) ...[
                 Row(
                   children: [
+                    const OrbitoLogoMark(size: 24),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         dateStr.toUpperCase(),
@@ -637,7 +655,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                       ),
                     ),
-                    _buildJarvisTriggerPill(),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                      padding: EdgeInsets.zero,
+                      icon: const Icon(Icons.assignment_turned_in_outlined, size: 19),
+                      tooltip: 'Copy Today\'s Done & Brag Sheet',
+                      onPressed: () => StandupWorklogSheet.show(context),
+                    ),
                     IconButton(
                       visualDensity: VisualDensity.compact,
                       constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
@@ -711,8 +736,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     const SizedBox(width: 8),
                     Row(
                       children: [
-                        _buildJarvisTriggerPill(),
-                        const SizedBox(width: 6),
+                        IconButton(
+                          icon: const Icon(Icons.assignment_turned_in_outlined, size: 20),
+                          tooltip: 'Standup Worklog & Brag Sheet (Copy & Paste)',
+                          onPressed: () => StandupWorklogSheet.show(context),
+                        ),
                         IconButton(
                           icon: const Icon(Icons.headphones_outlined, size: 20),
                           tooltip: 'Listen to Daily Executive Briefing',
@@ -783,104 +811,126 @@ class _DashboardScreenState extends State<DashboardScreen> {
               const SizedBox(height: 16),
 
               // Focus Centre Executive Card (Pomodoro & Solo Flow + Gamified Rank)
-              InkWell(
-                onTap: () => context.go('/focus'),
-                borderRadius: BorderRadius.circular(18),
-                child: Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [Color(0xFF101612), Color(0xFF1A231D)],
-                    ),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(
-                      color: const Color(0xFF8EAA97).withValues(alpha: 0.35),
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF8EAA97).withValues(alpha: 0.16),
-                              borderRadius: BorderRadius.circular(8),
+              Builder(
+                builder: (context) {
+                  final spec = context.orbitoTheme;
+                  final p = spec.palette;
+                  final cardTextColor = p.textMain;
+                  return InkWell(
+                    onTap: () => context.go('/focus'),
+                    borderRadius: BorderRadius.circular(p.cardRadius),
+                    child: Container(
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            Color.alphaBlend(
+                              p.glowStart,
+                              p.usesGlass ? p.glassSurface : p.surface,
                             ),
-                            child: const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.center_focus_strong, size: 13, color: Color(0xFF8EAA97)),
-                                SizedBox(width: 5),
+                            Color.alphaBlend(p.glowEnd, p.surfaceInset),
+                          ],
+                        ),
+                        borderRadius: BorderRadius.circular(p.cardRadius),
+                        border: Border.all(
+                          color: p.primary.withValues(alpha: spec.isDark ? 0.38 : 0.28),
+                          width: 1.2,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: p.primary.withValues(alpha: spec.isDark ? 0.14 : 0.08),
+                            blurRadius: 20,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: p.primaryTint,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.center_focus_strong, size: 13, color: p.primary),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      'FOCUS CENTRE',
+                                      style: TextStyle(
+                                        color: p.primary,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 1.1,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const Spacer(),
+                              if (_focusStats != null)
                                 Text(
-                                  'FOCUS CENTRE',
+                                  'LVL ${_focusStats!.rankProfile.level} • ${_focusStats!.rankProfile.rankTitle}',
                                   style: TextStyle(
-                                    color: Color(0xFF8EAA97),
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 1.1,
+                                    color: p.secondary,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
                                   ),
                                 ),
-                              ],
-                            ),
+                            ],
                           ),
-                          const Spacer(),
-                          if (_focusStats != null)
-                            Text(
-                              'LVL ${_focusStats!.rankProfile.level} • ${_focusStats!.rankProfile.rankTitle}',
-                              style: const TextStyle(
-                                color: Color(0xFFD4A253),
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        _focusStats != null && _focusStats!.today.sessionCount > 0
-                            ? 'Today: ${_focusStats!.today.formattedDuration} • Week: ${_focusStats!.thisWeek.formattedDuration} • Month: ${_focusStats!.thisMonth.formattedDuration}'
-                            : 'Choose Pomodoro cycles or Focus On My Own to earn Achievement Tags & XP',
-                        style: const TextStyle(color: Color(0xFFE0EBE4), fontSize: 12),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              onPressed: () => context.go('/focus?mode=pomodoro'),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF8EAA97),
-                                foregroundColor: const Color(0xFF0C100D),
-                                padding: const EdgeInsets.symmetric(vertical: 10),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                              ),
-                              icon: const Icon(Icons.timelapse, size: 16),
-                              label: const Text('Pomodoro', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                            ),
+                          const SizedBox(height: 10),
+                          Text(
+                            _focusStats != null && _focusStats!.today.sessionCount > 0
+                                ? 'Today: ${_focusStats!.today.formattedDuration} • Week: ${_focusStats!.thisWeek.formattedDuration} • Month: ${_focusStats!.thisMonth.formattedDuration}'
+                                : 'Choose Pomodoro cycles or Focus On My Own to earn Achievement Tags & XP',
+                            style: TextStyle(color: cardTextColor, fontSize: 12.5, height: 1.35),
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () => context.go('/focus?mode=customOwn'),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: const Color(0xFFD4A253),
-                                side: const BorderSide(color: Color(0xFFD4A253)),
-                                padding: const EdgeInsets.symmetric(vertical: 10),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          const SizedBox(height: 14),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  onPressed: () => context.go('/focus?mode=pomodoro'),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: p.primary,
+                                    foregroundColor: p.onPrimary,
+                                    elevation: 0,
+                                    padding: const EdgeInsets.symmetric(vertical: 11),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                  ),
+                                  icon: const Icon(Icons.timelapse, size: 16),
+                                  label: const Text('Pomodoro', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                ),
                               ),
-                              icon: const Icon(Icons.self_improvement, size: 16),
-                              label: const Text('Focus On My Own', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                            ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () => context.go('/focus?mode=customOwn'),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: p.secondary,
+                                    side: BorderSide(color: p.secondary.withValues(alpha: 0.7)),
+                                    padding: const EdgeInsets.symmetric(vertical: 11),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                  ),
+                                  icon: const Icon(Icons.self_improvement, size: 16),
+                                  label: const Text('Focus On My Own', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
-                    ],
-                  ),
-                ),
+                    ),
+                  );
+                },
               ),
               const SizedBox(height: 16),
 
@@ -950,7 +1000,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           color: CalmColors.lightLavender.withOpacity(0.15),
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: const Icon(Icons.nightlight_round, color: CalmColors.lightLavender, size: 22),
+                        child: Icon(Icons.nightlight_round, color: CalmColors.lightLavender, size: 22),
                       ),
                       const SizedBox(width: 14),
                       const Expanded(
@@ -1254,7 +1304,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ...priorities.asMap().entries.map((entry) {
                   final idx = entry.key + 1;
                   final task = entry.value;
-                  final isDone = task['status'] == TaskStatus.completed.name;
+                  final taskObj = TaskItem.fromMap(task);
+                  final isDone = taskObj.isCompleted;
 
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 10),
@@ -1271,10 +1322,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               shape: BoxShape.circle,
                             ),
                             alignment: Alignment.center,
-                            child: Text(
-                              '$idx',
-                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primaryColor),
-                            ),
+                            child: isDone
+                                ? Icon(Icons.check, size: 14, color: primaryColor)
+                                : Text(
+                                    '$idx',
+                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primaryColor),
+                                  ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -1282,7 +1335,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  task['title'] ?? '',
+                                  taskObj.title,
                                   style: TextStyle(
                                     fontSize: 14,
                                     fontWeight: FontWeight.w600,
@@ -1290,35 +1343,61 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                     color: isDone ? Colors.grey : null,
                                   ),
                                 ),
+                                const SizedBox(height: 3),
                                 Wrap(
                                   spacing: 6,
                                   runSpacing: 4,
                                   crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
-                                    if (task['estimated_duration_minutes'] != null)
-                                      Text(
-                                        '${task['estimated_duration_minutes']} min',
-                                        style: const TextStyle(fontSize: 11, color: Colors.grey),
-                                      ),
-                                    if (DayPart.fromTaskDueTime(task['due_time']?.toString()) !=
-                                        DayPart.anytime)
+                                    Text(
+                                      '${taskObj.estimatedDurationMinutes} min',
+                                      style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                    ),
+                                    ItemStatusChip(
+                                      status: taskObj.status,
+                                      compact: true,
+                                    ),
+                                    if (taskObj.dayPart != DayPart.anytime)
                                       DayPartBadge(
-                                        dayPart: DayPart.fromTaskDueTime(task['due_time']?.toString()),
+                                        dayPart: taskObj.dayPart,
                                         compact: true,
                                       ),
                                   ],
                                 ),
+                                if (taskObj.attachments.isNotEmpty ||
+                                    taskObj.connectedNoteIds.isNotEmpty ||
+                                    taskObj.urlLink != null) ...[
+                                  const SizedBox(height: 5),
+                                  EmbeddedAttachmentsStrip(
+                                    attachments: taskObj.attachments,
+                                    connectedNoteIds: taskObj.connectedNoteIds,
+                                    urlLink: taskObj.urlLink,
+                                    compact: true,
+                                  ),
+                                ],
                               ],
                             ),
                           ),
-                          PriorityChip(priority: Priority.fromString(task['priority'])),
+                          if (!isDone)
+                            IconButton(
+                              icon: Icon(Icons.timer_outlined, size: 17, color: primaryColor),
+                              tooltip: 'Start ${taskObj.effectivePomodoroMinutes}m Pomodoro',
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                              onPressed: () {
+                                final title = Uri.encodeComponent(taskObj.title);
+                                context.go('/focus?mode=pomodoro&taskId=${taskObj.id}&title=$title&minutes=${taskObj.effectivePomodoroMinutes}');
+                              },
+                            ),
+                          PriorityChip(priority: taskObj.priority),
                           const SizedBox(width: 4),
                           IconButton(
                             icon: const Icon(Icons.article_outlined, size: 16),
                             tooltip: 'Executive Dossier',
                             visualDensity: VisualDensity.compact,
                             color: isDark ? CalmColors.darkTextMuted : CalmColors.lightTextMuted,
-                            onPressed: () => _openDossierSheet(TaskItem.fromMap(task)),
+                            onPressed: () => _openDossierSheet(taskObj),
                           ),
                         ],
                       ),
@@ -1362,9 +1441,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 )
               else
-                ..._habits.map((habit) {
-                  final habitId = habit['id'];
-                  final isDone = _todayCompletions.any((c) => c['habit_id'] == habitId);
+                ...sortedHabits.map((habitMap) {
+                  final habit = Habit.fromMap(habitMap);
+                  final habitId = habit.id;
+                  final comp = _todayCompletions.where((c) => c['habit_id'] == habitId).firstOrNull;
+                  final isDone = comp != null && (comp['status'] == null || comp['status'] == 'completed');
                   final rate = (_habitRates[habitId] ?? 0).toStringAsFixed(0);
 
                   return Padding(
@@ -1396,7 +1477,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  habit['title'] ?? '',
+                                  habit.title,
                                   style: TextStyle(
                                     fontSize: 14,
                                     fontWeight: FontWeight.w600,
@@ -1404,30 +1485,61 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                     color: isDone ? Colors.grey : null,
                                   ),
                                 ),
+                                const SizedBox(height: 3),
                                 Wrap(
                                   spacing: 6,
                                   runSpacing: 4,
                                   crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
                                     Text(
-                                      '${habit['category'] ?? 'General'} • $rate% (30d)',
+                                      '${habit.category} • $rate% (30d)',
                                       style: const TextStyle(fontSize: 11, color: Colors.grey),
                                     ),
-                                    if (DayPart.fromHabitIcon(habit['icon_name']?.toString()) !=
-                                        DayPart.anytime)
+                                    if (habit.priority != Priority.medium)
+                                      PriorityChip(priority: habit.priority),
+                                    if (habit.status != TaskStatus.notStarted)
+                                      ItemStatusChip(
+                                        status: isDone ? TaskStatus.completed : habit.status,
+                                        compact: true,
+                                      ),
+                                    if (habit.dayPart != DayPart.anytime)
                                       DayPartBadge(
-                                        dayPart: DayPart.fromHabitIcon(habit['icon_name']?.toString()),
+                                        dayPart: habit.dayPart,
                                         compact: true,
                                       ),
                                   ],
                                 ),
+                                if (habit.attachments.isNotEmpty ||
+                                    habit.connectedNoteIds.isNotEmpty) ...[
+                                  const SizedBox(height: 5),
+                                  EmbeddedAttachmentsStrip(
+                                    attachments: habit.attachments,
+                                    connectedNoteIds: habit.connectedNoteIds,
+                                    compact: true,
+                                  ),
+                                ],
                               ],
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          StreakPill(
-                            streakDays: _habitStreaks[habitId] ?? 0,
-                            bestStreakDays: _habitBestStreaks[habitId],
+                          if (!isDone)
+                            IconButton(
+                              icon: Icon(Icons.timer_outlined, size: 17, color: primaryColor),
+                              tooltip: 'Start ${habit.pomodoroMinutes}m Pomodoro',
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                              onPressed: () {
+                                final title = Uri.encodeComponent(habit.title);
+                                context.go('/focus?mode=pomodoro&title=$title&minutes=${habit.pomodoroMinutes}');
+                              },
+                            ),
+                          const SizedBox(width: 4),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 96),
+                            child: StreakPill(
+                              streakDays: _habitStreaks[habitId] ?? 0,
+                              bestStreakDays: _habitBestStreaks[habitId],
+                            ),
                           ),
                         ],
                       ),

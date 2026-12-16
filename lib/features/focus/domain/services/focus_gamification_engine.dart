@@ -537,57 +537,6 @@ class FocusAnalyticsEngine {
     );
   }
 
-  /// Generates spoken telemetry summary for J.A.R.V.I.S. covering Day, Week, and Month
-  static String buildJarvisFocusSummary({
-    required String userName,
-    required FocusStatsSummary summary,
-    String periodQuery = 'all', // 'today', 'week', 'month', 'all'
-  }) {
-    final sb = StringBuffer();
-    final rank = summary.rankProfile;
-
-    if (periodQuery == 'today') {
-      if (summary.today.sessionCount == 0) {
-        sb.write('No completed focus blocks logged yet today, $userName. ');
-        sb.write('Your weekly total sits at ${summary.thisWeek.spokenDuration}, and monthly focus stands at ${summary.thisMonth.spokenDuration}. ');
-        sb.write('Say "Start Pomodoro" or "Focus on my own" to lock in your first tag today.');
-      } else {
-        sb.write('Today you have completed ${summary.today.sessionCount} focus session${summary.today.sessionCount == 1 ? "" : "s"}, totaling ${summary.today.spokenDuration}, $userName. ');
-        sb.write('Tags earned today: ${summary.today.earnedTags.join(", ")}. ');
-        sb.write('Across this week you stand at ${summary.thisWeek.spokenDuration}, and this month at ${summary.thisMonth.spokenDuration}.');
-      }
-      return sb.toString();
-    }
-
-    if (periodQuery == 'week') {
-      sb.write('Weekly focus telemetry for $userName: ');
-      sb.write('You focused for ${summary.thisWeek.spokenDuration} across ${summary.thisWeek.sessionCount} session${summary.thisWeek.sessionCount == 1 ? "" : "s"} ');
-      sb.write('(${summary.thisWeek.pomodoroCount} Pomodoro and ${summary.thisWeek.customOwnCount} solo sessions). ');
-      sb.write('Today contributes ${summary.today.spokenDuration}, and this month totals ${summary.thisMonth.spokenDuration}. ');
-      sb.write('Current rank: Level ${rank.level} ${rank.rankTitle}.');
-      return sb.toString();
-    }
-
-    if (periodQuery == 'month') {
-      sb.write('Monthly focus report for $userName: ');
-      sb.write('You have accumulated ${summary.thisMonth.spokenDuration} across ${summary.thisMonth.sessionCount} session${summary.thisMonth.sessionCount == 1 ? "" : "s"} this month. ');
-      if (summary.topFocusCategory != null) {
-        sb.write('Dominant focus domain: ${summary.topFocusCategory}. ');
-      }
-      sb.write('Today stands at ${summary.today.spokenDuration} and this week at ${summary.thisWeek.spokenDuration}. ');
-      sb.write('You are ranked Level ${rank.level} ${rank.rankTitle} with ${rank.totalXp} XP and a ${summary.currentDayStreak}-day focus streak.');
-      return sb.toString();
-    }
-
-    // Comprehensive 'all' report (Day + Week + Month + Rank)
-    sb.write('Focus Centre telemetry for $userName: ');
-    sb.write('Today you focused for ${summary.today.spokenDuration} (${summary.today.sessionCount} sessions). ');
-    sb.write('This week totals ${summary.thisWeek.spokenDuration} across ${summary.thisWeek.sessionCount} sessions. ');
-    sb.write('This month stands at ${summary.thisMonth.spokenDuration} across ${summary.thisMonth.sessionCount} sessions. ');
-    sb.write('Mastery standing: Level ${rank.level} ${rank.rankTitle} with ${rank.totalXp} XP and ${summary.tagUnlockCounts.values.fold<int>(0, (a, b) => a + b)} total tags achieved.');
-    return sb.toString();
-  }
-
   static DateTime _sessionDay(FocusSession s) {
     final parsed = DateTime.tryParse(s.sessionDate) ??
         DateTime(s.completedAt.year, s.completedAt.month, s.completedAt.day);

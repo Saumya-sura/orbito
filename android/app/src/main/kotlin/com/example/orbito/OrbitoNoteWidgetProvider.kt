@@ -14,14 +14,18 @@ class OrbitoNoteWidgetProvider : HomeWidgetProvider() {
         appWidgetIds: IntArray,
         widgetData: SharedPreferences
     ) {
-        val catalogRaw = widgetData.getString("notes_catalog_json", "[]") ?: "[]"
+        val catalogRaw = OrbitoWidgetSafe.readString(widgetData, "notes_catalog_json", "[]")
 
-        for (appWidgetId in appWidgetIds) {
-            val selectedId = widgetData.getString("note_selected_id_$appWidgetId", "") ?: ""
-            var title = widgetData.getString("note_title", "Knowledge Base")
-            var tag = widgetData.getString("note_tag", "#second_brain")
-            var content = widgetData.getString("note_content", "No notes saved yet. Tap to capture your first insight.")
-            var updated = widgetData.getString("note_updated", "Tap to open Notes")
+        OrbitoWidgetSafe.updateIdsSafely("Note", appWidgetIds) { appWidgetId ->
+            val selectedId = OrbitoWidgetSafe.readString(widgetData, "note_selected_id_$appWidgetId", "")
+            var title = OrbitoWidgetSafe.readString(widgetData, "note_title", "Knowledge Base")
+            var tag = OrbitoWidgetSafe.readString(widgetData, "note_tag", "#second_brain")
+            var content = OrbitoWidgetSafe.readString(
+                widgetData,
+                "note_content",
+                "No notes saved yet. Tap to capture your first insight."
+            )
+            var updated = OrbitoWidgetSafe.readString(widgetData, "note_updated", "Tap to open Notes")
 
             if (selectedId.isNotEmpty()) {
                 try {
@@ -36,7 +40,7 @@ class OrbitoNoteWidgetProvider : HomeWidgetProvider() {
                             break
                         }
                     }
-                } catch (_: Exception) {
+                } catch (_: Throwable) {
                 }
             }
 
@@ -46,10 +50,8 @@ class OrbitoNoteWidgetProvider : HomeWidgetProvider() {
                 setTextViewText(R.id.widget_note_content, content)
                 setTextViewText(R.id.widget_note_updated, updated)
 
-                setOnClickPendingIntent(
-                    R.id.widget_note_container,
-                    OrbitoWidgetIntents.activity(context, "orbito://notes")
-                )
+                OrbitoWidgetIntents.activity(context, "orbito://notes")
+                    ?.let { setOnClickPendingIntent(R.id.widget_note_container, it) }
             }
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }

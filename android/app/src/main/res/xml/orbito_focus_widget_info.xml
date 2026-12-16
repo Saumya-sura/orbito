@@ -8,7 +8,7 @@
     android:minResizeHeight="100dp"
     android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/orbito_focus_widget"
-    android:previewLayout="@layout/orbito_focus_widget"
+    android:previewLayout="@layout/orbito_focus_preview"
     android:previewImage="@drawable/preview_widget_focus"
     android:description="@string/widget_desc_focus"
     android:resizeMode="horizontal|vertical"

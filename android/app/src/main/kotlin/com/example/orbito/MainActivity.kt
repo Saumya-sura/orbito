@@ -3,12 +3,15 @@ package com.example.orbito
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -48,6 +51,14 @@ class MainActivity : FlutterActivity() {
                         pendingWidgetUri = null
                         result.success(uri)
                     }
+                    "requestPinWidgetSafe" -> {
+                        val providerName = call.argument<String>("providerName")
+                        if (providerName.isNullOrBlank()) {
+                            result.success(false)
+                        } else {
+                            result.success(requestPinWidgetSafe(providerName))
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -60,6 +71,12 @@ class MainActivity : FlutterActivity() {
                 focusAlarmChannel?.invokeMethod("onExternalStopAlarm", null)
             }
         }
+        OrbitoAlarmPlayer.onFocusControlAction = { actionKey ->
+            runOnUiThread {
+                focusAlarmChannel?.invokeMethod("onExternalFocusControl", actionKey)
+            }
+        }
+        dismissNotificationIfRequested(intent)
 
         alarmCh.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -79,13 +96,17 @@ class MainActivity : FlutterActivity() {
                     val isCountdown = call.argument<Boolean>("isCountdown") ?: true
                     val targetEpochMs = call.argument<Number>("targetEpochMs")?.toLong() ?: 0L
                     val remainingSecs = call.argument<Int>("remainingSecs") ?: 0
+                    val phaseStartEpochMs = call.argument<Number>("phaseStartEpochMs")?.toLong() ?: 0L
+                    val modeLabel = call.argument<String>("modeLabel") ?: "Focus"
                     OrbitoAlarmPlayer.updateRunningFocusNotification(
                         this,
                         title,
                         isRunning,
                         isCountdown,
                         targetEpochMs,
-                        remainingSecs
+                        remainingSecs,
+                        phaseStartEpochMs,
+                        modeLabel
                     )
                     result.success(true)
                 }
@@ -116,7 +137,37 @@ class MainActivity : FlutterActivity() {
                     val routeUri = call.argument<String>("routeUri") ?: "orbito://focus"
                     val repeatingDaily = call.argument<Boolean>("repeatingDaily") ?: false
                     val actionType = call.argument<String>("actionType") ?: "notification"
-                    scheduleOsReminder(id, triggerAt, title, body, routeUri, repeatingDaily, actionType)
+                    val itemId = call.argument<String>("itemId") ?: ""
+                    val itemKind = call.argument<String>("itemKind") ?: ""
+                    val focusMinutes = call.argument<Int>("focusMinutes") ?: 25
+                    scheduleOsReminder(
+                        id,
+                        triggerAt,
+                        title,
+                        body,
+                        routeUri,
+                        repeatingDaily,
+                        actionType,
+                        itemId,
+                        itemKind,
+                        focusMinutes
+                    )
+                    result.success(true)
+                }
+                "triggerTestInteractiveReminder" -> {
+                    val title = call.argument<String>("title") ?: "Orbito Task Reminder"
+                    val body = call.argument<String>("body") ?: "Interactive actions ready: Mark Done, Snooze 30m, or 25m Focus."
+                    val testIntent = Intent(applicationContext, OrbitoReminderReceiver::class.java).apply {
+                        putExtra("notificationId", 9155)
+                        putExtra("title", title)
+                        putExtra("body", body)
+                        putExtra("routeUri", "orbito://planner")
+                        putExtra("actionType", "task_reminder")
+                        putExtra("itemId", "demo_sample")
+                        putExtra("itemKind", "task")
+                        putExtra("focusMinutes", 25)
+                    }
+                    sendBroadcast(testIntent)
                     result.success(true)
                 }
                 "cancelReminder" -> {
@@ -241,7 +292,10 @@ class MainActivity : FlutterActivity() {
         body: String,
         routeUri: String,
         repeatingDaily: Boolean,
-        actionType: String = "notification"
+        actionType: String = "notification",
+        itemId: String = "",
+        itemKind: String = "",
+        focusMinutes: Int = 25
     ) {
         if (triggerAtMs <= 0L) return
         try {
@@ -252,6 +306,9 @@ class MainActivity : FlutterActivity() {
                 putExtra("body", body)
                 putExtra("routeUri", routeUri)
                 putExtra("actionType", actionType)
+                putExtra("itemId", itemId)
+                putExtra("itemKind", itemKind)
+                putExtra("focusMinutes", focusMinutes)
             }
             val pi = PendingIntent.getBroadcast(
                 applicationContext,
@@ -296,16 +353,42 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun dismissNotificationIfRequested(intent: Intent?) {
+        val cancelId = intent?.getIntExtra("cancelNotificationId", -1) ?: -1
+        if (cancelId <= 0) return
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(cancelId)
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        dismissNotificationIfRequested(intent)
         val uri = extractWidgetUri(intent) ?: return
         pendingWidgetUri = uri
         widgetLinksChannel?.invokeMethod("onWidgetUri", uri)
     }
 
+    private fun requestPinWidgetSafe(providerName: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return try {
+            val awm = AppWidgetManager.getInstance(applicationContext) ?: return false
+            if (!awm.isRequestPinAppWidgetSupported) return false
+            val clazz = Class.forName("$packageName.$providerName")
+            val component = ComponentName(this, clazz)
+            awm.requestPinAppWidget(component, null, null)
+        } catch (t: Throwable) {
+            Log.w("OrbitoWidgets", "requestPinWidgetSafe failed for $providerName", t)
+            false
+        }
+    }
+
     override fun onDestroy() {
         OrbitoAlarmPlayer.onAlarmStoppedExternally = null
+        OrbitoAlarmPlayer.onFocusControlAction = null
         OrbitoAlarmPlayer.stopAlarm(this, notifyFlutter = false)
         OrbitoAmbientAudio.stop()
         super.onDestroy()

@@ -13,6 +13,8 @@ import 'package:orbito/core/storage/local_storage_service.dart';
 import 'package:orbito/features/focus/data/repositories/focus_repository.dart';
 import 'package:orbito/features/focus/domain/models/focus_session.dart';
 import 'package:orbito/features/focus/domain/services/focus_gamification_engine.dart';
+import 'package:orbito/features/planner/data/repositories/planner_repository.dart';
+import 'package:orbito/features/planner/domain/models/task_item.dart';
 
 class FocusTimerSnapshot {
   final bool hasActiveSession;
@@ -23,6 +25,7 @@ class FocusTimerSnapshot {
   final String focusCategory;
   final String taskTitle;
   final String? connectedTaskId;
+  final String? connectedNoteId;
   final int displaySeconds; // Remaining for countdown/break, Elapsed for openFlow
   final int totalPlannedSeconds;
   final int totalFocusedSecondsSoFar;
@@ -41,6 +44,7 @@ class FocusTimerSnapshot {
     this.focusCategory = 'Deep Work',
     this.taskTitle = 'Focused Work Session',
     this.connectedTaskId,
+    this.connectedNoteId,
     this.displaySeconds = 25 * 60,
     this.totalPlannedSeconds = 25 * 60,
     this.totalFocusedSecondsSoFar = 0,
@@ -59,13 +63,99 @@ class FocusTimerSnapshot {
     if (totalPlannedSeconds <= 0) return 0.0;
     return (1.0 - (displaySeconds / totalPlannedSeconds)).clamp(0.0, 1.0);
   }
+
+  FocusTimerSnapshot copyWith({
+    bool? hasActiveSession,
+    bool? isRunning,
+    bool? isBreakPhase,
+    FocusMode? mode,
+    FocusSubMode? subMode,
+    String? focusCategory,
+    String? taskTitle,
+    String? connectedTaskId,
+    String? connectedNoteId,
+    int? displaySeconds,
+    int? totalPlannedSeconds,
+    int? totalFocusedSecondsSoFar,
+    int? currentRound,
+    int? totalRounds,
+    int? pomodoroFocusMinutes,
+    int? pomodoroBreakMinutes,
+    bool? isPreviewAlarmTest,
+  }) {
+    return FocusTimerSnapshot(
+      hasActiveSession: hasActiveSession ?? this.hasActiveSession,
+      isRunning: isRunning ?? this.isRunning,
+      isBreakPhase: isBreakPhase ?? this.isBreakPhase,
+      mode: mode ?? this.mode,
+      subMode: subMode ?? this.subMode,
+      focusCategory: focusCategory ?? this.focusCategory,
+      taskTitle: taskTitle ?? this.taskTitle,
+      connectedTaskId: connectedTaskId ?? this.connectedTaskId,
+      connectedNoteId: connectedNoteId ?? this.connectedNoteId,
+      displaySeconds: displaySeconds ?? this.displaySeconds,
+      totalPlannedSeconds: totalPlannedSeconds ?? this.totalPlannedSeconds,
+      totalFocusedSecondsSoFar:
+          totalFocusedSecondsSoFar ?? this.totalFocusedSecondsSoFar,
+      currentRound: currentRound ?? this.currentRound,
+      totalRounds: totalRounds ?? this.totalRounds,
+      pomodoroFocusMinutes: pomodoroFocusMinutes ?? this.pomodoroFocusMinutes,
+      pomodoroBreakMinutes: pomodoroBreakMinutes ?? this.pomodoroBreakMinutes,
+      isPreviewAlarmTest: isPreviewAlarmTest ?? this.isPreviewAlarmTest,
+    );
+  }
 }
 
 /// Global Focus Session Controller with wall-clock drift protection
 class FocusSessionController extends ChangeNotifier {
   static final FocusSessionController _instance = FocusSessionController._internal();
   factory FocusSessionController() => _instance;
-  FocusSessionController._internal();
+  FocusSessionController._internal() {
+    FocusAlarmService.externalFocusControlHandler = handleExternalNotificationControl;
+  }
+
+  Future<void> handleExternalNotificationControl(String action) async {
+    switch (action) {
+      case 'pause':
+        pause();
+        break;
+      case 'resume':
+        resume();
+        break;
+      case 'add5':
+        extendSessionMinutes(5);
+        break;
+      case 'complete':
+        await completeSessionNow(triggerAlarm: false);
+        break;
+    }
+  }
+
+  String? _lastCompletedNoteId;
+  String? get lastCompletedNoteId => _lastCompletedNoteId;
+
+  void setConnectedNoteId(String? noteId) {
+    if (!_snapshot.hasActiveSession) return;
+    _snapshot = FocusTimerSnapshot(
+      hasActiveSession: _snapshot.hasActiveSession,
+      isRunning: _snapshot.isRunning,
+      isBreakPhase: _snapshot.isBreakPhase,
+      mode: _snapshot.mode,
+      subMode: _snapshot.subMode,
+      focusCategory: _snapshot.focusCategory,
+      taskTitle: _snapshot.taskTitle,
+      connectedTaskId: _snapshot.connectedTaskId,
+      connectedNoteId: noteId,
+      displaySeconds: _snapshot.displaySeconds,
+      totalPlannedSeconds: _snapshot.totalPlannedSeconds,
+      totalFocusedSecondsSoFar: _snapshot.totalFocusedSecondsSoFar,
+      currentRound: _snapshot.currentRound,
+      totalRounds: _snapshot.totalRounds,
+      pomodoroFocusMinutes: _snapshot.pomodoroFocusMinutes,
+      pomodoroBreakMinutes: _snapshot.pomodoroBreakMinutes,
+    );
+    notifyListeners();
+  }
 
   FocusTimerSnapshot _snapshot = const FocusTimerSnapshot();
   FocusTimerSnapshot get snapshot => _snapshot;
@@ -115,6 +205,7 @@ class FocusSessionController extends ChangeNotifier {
     required String category,
     required String taskTitle,
     String? connectedTaskId,
+    String? connectedNoteId,
     bool enableAudioLoop = true,
   }) {
     _cancelTimer();
@@ -146,6 +237,7 @@ class FocusSessionController extends ChangeNotifier {
       focusCategory: category,
       taskTitle: taskTitle.trim().isEmpty ? 'Pomodoro Deep Sprint' : taskTitle.trim(),
       connectedTaskId: connectedTaskId,
+      connectedNoteId: connectedNoteId,
       displaySeconds: plannedSecs,
       totalPlannedSeconds: plannedSecs,
       totalFocusedSecondsSoFar: 0,
@@ -179,6 +271,7 @@ class FocusSessionController extends ChangeNotifier {
       focusCategory: _snapshot.focusCategory,
       taskTitle: _snapshot.taskTitle,
       connectedTaskId: _snapshot.connectedTaskId,
+      connectedNoteId: _snapshot.connectedNoteId,
       displaySeconds: _snapshot.displaySeconds + addSecs,
       totalPlannedSeconds: _snapshot.totalPlannedSeconds + addSecs,
       totalFocusedSecondsSoFar: _snapshot.totalFocusedSecondsSoFar,
@@ -199,6 +292,24 @@ class FocusSessionController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Launches an open-ended Count-Up Stopwatch session (#18) that logs exact elapsed minutes on completion.
+  void startStopwatch({
+    required String category,
+    required String taskTitle,
+    String? connectedTaskId,
+    String? connectedNoteId,
+    bool enableAudioLoop = true,
+  }) {
+    startCustomOwn(
+      subMode: FocusSubMode.openFlowStopwatch,
+      category: category,
+      taskTitle: taskTitle,
+      connectedTaskId: connectedTaskId,
+      connectedNoteId: connectedNoteId,
+      enableAudioLoop: enableAudioLoop,
+    );
+  }
+
   /// Launches "Focus On My Own": either a custom countdown or an open stopwatch flow
   void startCustomOwn({
     required FocusSubMode subMode,
@@ -206,6 +317,7 @@ class FocusSessionController extends ChangeNotifier {
     required String category,
     required String taskTitle,
     String? connectedTaskId,
+    String? connectedNoteId,
     bool enableAudioLoop = true,
   }) {
     assert(subMode != FocusSubMode.pomodoroCycle);
@@ -237,6 +349,7 @@ class FocusSessionController extends ChangeNotifier {
       focusCategory: category,
       taskTitle: taskTitle.trim().isEmpty ? 'Solo Focus Session' : taskTitle.trim(),
       connectedTaskId: connectedTaskId,
+      connectedNoteId: connectedNoteId,
       displaySeconds: isStopwatch ? 0 : plannedSecs,
       totalPlannedSeconds: plannedSecs,
       totalFocusedSecondsSoFar: 0,
@@ -263,6 +376,7 @@ class FocusSessionController extends ChangeNotifier {
       focusCategory: _snapshot.focusCategory,
       taskTitle: _snapshot.taskTitle,
       connectedTaskId: _snapshot.connectedTaskId,
+      connectedNoteId: _snapshot.connectedNoteId,
       displaySeconds: _snapshot.displaySeconds,
       totalPlannedSeconds: _snapshot.totalPlannedSeconds,
       totalFocusedSecondsSoFar: _snapshot.totalFocusedSecondsSoFar,
@@ -299,6 +413,7 @@ class FocusSessionController extends ChangeNotifier {
       focusCategory: _snapshot.focusCategory,
       taskTitle: _snapshot.taskTitle,
       connectedTaskId: _snapshot.connectedTaskId,
+      connectedNoteId: _snapshot.connectedNoteId,
       displaySeconds: _snapshot.displaySeconds,
       totalPlannedSeconds: _snapshot.totalPlannedSeconds,
       totalFocusedSecondsSoFar: _snapshot.totalFocusedSecondsSoFar,
@@ -332,6 +447,7 @@ class FocusSessionController extends ChangeNotifier {
       focusCategory: _snapshot.focusCategory,
       taskTitle: _snapshot.taskTitle,
       connectedTaskId: _snapshot.connectedTaskId,
+      connectedNoteId: _snapshot.connectedNoteId,
       displaySeconds: breakSecs,
       totalPlannedSeconds: breakSecs,
       totalFocusedSecondsSoFar: _accumulatedFocusSeconds,
@@ -364,6 +480,7 @@ class FocusSessionController extends ChangeNotifier {
       focusCategory: _snapshot.focusCategory,
       taskTitle: _snapshot.taskTitle,
       connectedTaskId: _snapshot.connectedTaskId,
+      connectedNoteId: _snapshot.connectedNoteId,
       displaySeconds: focusSecs,
       totalPlannedSeconds: focusSecs,
       totalFocusedSecondsSoFar: _accumulatedFocusSeconds,
@@ -469,15 +586,10 @@ class FocusSessionController extends ChangeNotifier {
           ? now.difference(_phaseStartedAt!).inSeconds.clamp(0, 86400)
           : _snapshot.displaySeconds;
       if (elapsed != _snapshot.displaySeconds) {
-        _snapshot = FocusTimerSnapshot(
+        _snapshot = _snapshot.copyWith(
           hasActiveSession: true,
           isRunning: true,
           isBreakPhase: false,
-          mode: _snapshot.mode,
-          subMode: _snapshot.subMode,
-          focusCategory: _snapshot.focusCategory,
-          taskTitle: _snapshot.taskTitle,
-          connectedTaskId: _snapshot.connectedTaskId,
           displaySeconds: elapsed,
           totalPlannedSeconds: 0,
           totalFocusedSecondsSoFar: _accumulatedFocusSeconds + elapsed,
@@ -504,6 +616,7 @@ class FocusSessionController extends ChangeNotifier {
           focusCategory: _snapshot.focusCategory,
           taskTitle: _snapshot.taskTitle,
           connectedTaskId: _snapshot.connectedTaskId,
+          connectedNoteId: _snapshot.connectedNoteId,
           displaySeconds: remaining,
           totalPlannedSeconds: _snapshot.totalPlannedSeconds,
           totalFocusedSecondsSoFar: _snapshot.isBreakPhase
@@ -565,7 +678,7 @@ class FocusSessionController extends ChangeNotifier {
         _snapshot.mode == FocusMode.pomodoro && _snapshot.currentRound < _snapshot.totalRounds;
 
     if (morePomodoroRoundsLeft) {
-      // Log this finished Pomodoro round so Progress/JARVIS gets credit immediately, OR offer Break!
+      // Log this finished Pomodoro round so Progress gets credit immediately, OR offer Break!
       // Logging every finished focus block immediately preserves earned credit even if interrupted during break.
       await _finalizeAndPersist(
         actualDurationSeconds: _snapshot.totalPlannedSeconds,
@@ -633,8 +746,14 @@ class FocusSessionController extends ChangeNotifier {
 
     if (repo != null) {
       await repo.saveSession(session);
+      await _creditTaskLoggedDuration(
+        taskId: session.connectedTaskId,
+        durationSeconds: actualDurationSeconds,
+      );
       await HomeWidgetService.syncAllWidgets();
     }
+
+    _lastCompletedNoteId = _snapshot.connectedNoteId;
 
     if (keepPomodoroContext) {
       // Keep Pomodoro metadata ready so user can start break from alarm dismissal
@@ -647,6 +766,7 @@ class FocusSessionController extends ChangeNotifier {
         focusCategory: _snapshot.focusCategory,
         taskTitle: _snapshot.taskTitle,
         connectedTaskId: _snapshot.connectedTaskId,
+        connectedNoteId: _snapshot.connectedNoteId,
         displaySeconds: _snapshot.pomodoroBreakMinutes * 60,
         totalPlannedSeconds: _snapshot.pomodoroBreakMinutes * 60,
         totalFocusedSecondsSoFar: _accumulatedFocusSeconds,
@@ -781,6 +901,13 @@ class FocusSessionController extends ChangeNotifier {
 
     final isCountdown =
         _snapshot.subMode != FocusSubMode.openFlowStopwatch || _snapshot.isBreakPhase;
+    final modeLabel = _snapshot.isBreakPhase
+        ? 'Rest Break'
+        : (_snapshot.subMode == FocusSubMode.openFlowStopwatch
+            ? 'Stopwatch'
+            : (_snapshot.mode == FocusMode.pomodoro
+                ? 'Pomodoro R${_snapshot.currentRound}/${_snapshot.totalRounds}'
+                : 'Custom Timer'));
 
     await OsReminderService.updateRunningFocusNotification(
       title: _snapshot.isBreakPhase ? 'Rest Break • ${_snapshot.taskTitle}' : _snapshot.taskTitle,
@@ -788,6 +915,8 @@ class FocusSessionController extends ChangeNotifier {
       isCountdown: isCountdown,
       targetEpochMs: _phaseTargetEndAt?.millisecondsSinceEpoch ?? 0,
       remainingSecs: _snapshot.displaySeconds,
+      phaseStartEpochMs: _phaseStartedAt?.millisecondsSinceEpoch ?? 0,
+      modeLabel: modeLabel,
     );
 
     await HomeWidgetService.updateFocusTimerState(
@@ -799,6 +928,29 @@ class FocusSessionController extends ChangeNotifier {
       phaseStartEpochMs: _phaseStartedAt?.millisecondsSinceEpoch,
       taskTitle: _snapshot.isBreakPhase ? 'Rest Break' : _snapshot.taskTitle,
     );
+  }
+
+  /// Adds logged focus minutes onto the connected Planner task so Task Cards & Worklog stay accurate.
+  Future<void> _creditTaskLoggedDuration({
+    required String? taskId,
+    required int durationSeconds,
+  }) async {
+    if (taskId == null || taskId.isEmpty || durationSeconds < 30) return;
+    if (!sl.isRegistered<LocalStorageService>()) return;
+    try {
+      final raw = sl<LocalStorageService>().getTask(taskId);
+      if (raw == null) return;
+      final task = TaskItem.fromMap(raw);
+      final addedMins = (durationSeconds / 60).round().clamp(1, 1440);
+      final updated = task.copyWith(
+        actualDurationMinutes: (task.actualDurationMinutes ?? 0) + addedMins,
+      );
+      if (sl.isRegistered<PlannerRepository>()) {
+        await sl<PlannerRepository>().saveTask(updated);
+      } else {
+        await sl<LocalStorageService>().saveTask(updated.id, updated.toMap());
+      }
+    } catch (_) {}
   }
 
   Future<void> _clearPersistedTimer() async {

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:orbito/core/services/focus_session_controller.dart';
+import 'package:orbito/core/theme/color_palette.dart';
 import 'package:orbito/features/focus/domain/models/focus_session.dart';
+import 'focus_note_scratchpad_sheet.dart';
 import 'focus_reactor_dial.dart';
 import 'focus_soundscape_strip.dart';
 
@@ -27,11 +29,12 @@ class FocusZenOverlay extends StatelessWidget {
         final isLandscapeDesk = size.width > size.height && size.height < 540;
         final isCountdown =
             snap.subMode != FocusSubMode.openFlowStopwatch || snap.isBreakPhase;
+        final darkPalette = OrbitoThemePalettes.activePreset.dark;
         final accentColor = snap.isBreakPhase
-            ? const Color(0xFFD4A253)
+            ? darkPalette.secondary
             : (snap.subMode == FocusSubMode.openFlowStopwatch
                 ? const Color(0xFF7CA5B8)
-                : const Color(0xFF8EAA97));
+                : darkPalette.primary);
         final phaseLabel = snap.isBreakPhase
             ? 'REST BREAK'
             : (snap.mode == FocusMode.pomodoro
@@ -41,7 +44,7 @@ class FocusZenOverlay extends StatelessWidget {
                     : 'SOLO FOCUS'));
 
         return Scaffold(
-          backgroundColor: const Color(0xFF070A08),
+          backgroundColor: darkPalette.bg,
           body: SafeArea(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
@@ -160,6 +163,16 @@ class FocusZenOverlay extends StatelessWidget {
                   onPressed: () => controller.extendSessionMinutes(5),
                   child: const Text('+5m'),
                 ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFD0DDD3),
+                  side: const BorderSide(color: Colors.white24),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                ),
+                onPressed: () => FocusNoteScratchpadSheet.show(context),
+                icon: const Icon(Icons.edit_note_rounded, size: 17),
+                label: const Text('Note'),
+              ),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: accentColor,
