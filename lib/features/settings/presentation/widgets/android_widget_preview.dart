@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:orbito/core/di/service_locator.dart';
@@ -11,6 +12,9 @@ import 'package:orbito/features/habits/domain/models/habit.dart';
 import 'package:orbito/features/habits/domain/models/habit_completion.dart';
 import 'package:orbito/features/knowledge_base/domain/models/note.dart';
 import 'package:orbito/features/planner/domain/models/task_item.dart';
+import 'package:orbito/features/progress/domain/models/progress_snapshot.dart';
+import 'package:orbito/features/progress/domain/services/progress_tracker_engine.dart';
+import 'package:orbito/shared/models/common_enums.dart';
 
 /// Live visual preview matching Orbito's Android home-screen widget layouts.
 class AndroidWidgetPreviewCard extends StatelessWidget {
@@ -396,6 +400,28 @@ class AndroidWidgetPreviewCard extends StatelessWidget {
           ),
         );
 
+      case HomeWidgetService.momentumWidgetProvider:
+      case HomeWidgetService.radarWidgetProvider:
+      case HomeWidgetService.goalBurnupWidgetProvider:
+      case HomeWidgetService.workloadWidgetProvider:
+      case HomeWidgetService.dayFlowWidgetProvider:
+      case HomeWidgetService.orbitRingsWidgetProvider:
+      case HomeWidgetService.progressHubWidgetProvider:
+        final snapshot = storage != null
+            ? ProgressTrackerEngine.computeFromStorage(storage)
+            : ProgressTrackerEngine.compute(
+                tasks: tasks,
+                habits: habits,
+                completions: completions,
+                focusSessions: const [],
+                goals: const [],
+                notes: const [],
+              );
+        return _SpatialProgressWidgetPreview(
+          providerName: providerName,
+          snapshot: snapshot,
+        );
+
       case HomeWidgetService.readLaterWidgetProvider:
       default:
         return _frame(
@@ -619,3 +645,440 @@ class AndroidWidgetPreviewCard extends StatelessWidget {
     );
   }
 }
+
+class _SpatialProgressWidgetPreview extends StatelessWidget {
+  final String providerName;
+  final ProgressSnapshot snapshot;
+
+  const _SpatialProgressWidgetPreview({
+    required this.providerName,
+    required this.snapshot,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final s = snapshot;
+    final todayRing = s.orbitRingsWeek.last;
+
+    String tag = 'ORBITO • PROGRESS';
+    String badge = 'LIVE';
+    Color badgeColor = const Color(0xFF34D399);
+    String title = 'Momentum Curve';
+    String metric = '${s.currentMomentumScore}/100';
+    Color metricColor = const Color(0xFF38BDF8);
+    String footer = 'Tap to open Insights Progress Hub';
+
+    switch (providerName) {
+      case HomeWidgetService.momentumWidgetProvider:
+        tag = 'ORBITO • MOMENTUM';
+        badge =
+            '${s.momentumDeltaPercent >= 0 ? '+' : ''}${s.momentumDeltaPercent}%';
+        badgeColor = s.momentumDeltaPercent >= 0
+            ? const Color(0xFF34D399)
+            : const Color(0xFFFBBF24);
+        title = 'Unified Momentum (30D)';
+        metric = '${s.currentMomentumScore}/100';
+        footer = '30D curve across Focus, Habits & Tasks';
+        break;
+      case HomeWidgetService.radarWidgetProvider:
+        tag = 'ORBITO • BALANCE RADAR';
+        badge = '${s.balanceDelta >= 0 ? '+' : ''}${s.balanceDelta} vs prev';
+        title = '6-Axis Life Orbit';
+        metric = '${s.balanceScore}%';
+        metricColor = const Color(0xFF818CF8);
+        footer = 'Focus • Habits • Tasks • Goals • Routines • Notes';
+        break;
+      case HomeWidgetService.goalBurnupWidgetProvider:
+        final g = s.goalBurnups.isNotEmpty ? s.goalBurnups.first : null;
+        tag = 'ORBITO • GOAL BURNUP';
+        badge = g?.statusLabel ?? 'Ready';
+        badgeColor = (g?.isAheadOrOnTrack ?? true)
+            ? const Color(0xFF34D399)
+            : const Color(0xFFFBBF24);
+        title = g?.title ?? 'Strategic Goal Burnup';
+        metric = '${g?.actualPercent ?? 0}%';
+        metricColor = badgeColor;
+        footer = g != null
+            ? '${g.horizonLabel} • Ideal ${g.idealPercent}%'
+            : 'Add a Goal in Planner to track burnup';
+        break;
+      case HomeWidgetService.workloadWidgetProvider:
+        tag = 'ORBITO • WORKLOAD REALITY';
+        badge = '7 DAYS';
+        badgeColor = const Color(0xFF38BDF8);
+        title = 'Planned vs. Completed';
+        metric = '${s.workloadRealityPercent}%';
+        footer = 'Grey = Planned • Cyan = Done • Amber = Heavy';
+        break;
+      case HomeWidgetService.dayFlowWidgetProvider:
+        final pct = s.dayFlowFocusShares[s.peakFocusWindow] ?? 0;
+        tag = 'ORBITO • DAY-FLOW';
+        badge = '14D STREAM';
+        badgeColor = const Color(0xFFFBBF24);
+        title = 'Energy by Time of Day';
+        metric = '${s.peakFocusWindow.displayName} ($pct%)';
+        metricColor = const Color(0xFFFBBF24);
+        footer = 'Morning • Afternoon • Evening • Night';
+        break;
+      case HomeWidgetService.orbitRingsWidgetProvider:
+        tag = 'ORBITO • ORBIT RINGS';
+        badge = '${s.orbitRingsStreak}d streak';
+        title = '${s.closedDaysThisWeek}/7 Full Orbits';
+        metric = '${todayRing.focusMinutes}m/${todayRing.focusQuotaMinutes}m';
+        footer =
+            'Habits ${todayRing.habitsDone}/${todayRing.habitsTotal} • Tasks ${todayRing.tasksDone}/${todayRing.tasksTarget}';
+        break;
+      case HomeWidgetService.progressHubWidgetProvider:
+        tag = 'ORBITO • PROGRESS HUB';
+        badge =
+            '${s.momentumDeltaPercent >= 0 ? '+' : ''}${s.momentumDeltaPercent}% • ${s.orbitRingsStreak}d';
+        title = 'Rings + Momentum + Balance';
+        metric = '${s.currentMomentumScore}';
+        footer = 'Balance ${s.balanceScore}% • Goal: ${s.goalLeadLabel}';
+        break;
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0D1422),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFF283548)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  tag,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFF38BDF8),
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 0.7,
+                  ),
+                ),
+              ),
+              Text(
+                badge,
+                style: TextStyle(
+                  color: badgeColor,
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(width: 6),
+              const Text(
+                '↻',
+                style: TextStyle(
+                  color: Color(0xFF38BDF8),
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFFF8FAFC),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                metric,
+                style: TextStyle(
+                  color: metricColor,
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 68,
+            width: double.infinity,
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: _MiniProgressChartPainter(
+                  providerName: providerName,
+                  snapshot: s,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            footer,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 9.5),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniProgressChartPainter extends CustomPainter {
+  final String providerName;
+  final ProgressSnapshot snapshot;
+
+  const _MiniProgressChartPainter({
+    required this.providerName,
+    required this.snapshot,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    switch (providerName) {
+      case HomeWidgetService.momentumWidgetProvider:
+        final pts = snapshot
+            .momentumForRange(30)
+            .map((e) => e.momentumScore.toDouble())
+            .toList();
+        _drawSpark(canvas, size, pts, const Color(0xFF38BDF8));
+        break;
+      case HomeWidgetService.radarWidgetProvider:
+        _drawMiniRadar(canvas, size);
+        break;
+      case HomeWidgetService.goalBurnupWidgetProvider:
+        final g = snapshot.goalBurnups.isNotEmpty
+            ? snapshot.goalBurnups.first
+            : null;
+        final pts = g?.actualSteps ?? [0, 12, 24, 38, 52, 64, 72];
+        final col = (g?.isAheadOrOnTrack ?? true)
+            ? const Color(0xFF34D399)
+            : const Color(0xFFFBBF24);
+        canvas.drawLine(
+          Offset(4, size.height - 4),
+          Offset(size.width - 4, size.height - ((g?.idealPercent ?? 60) / 100) * (size.height - 8) - 4),
+          Paint()
+            ..color = const Color(0xFF94A3B8)
+            ..strokeWidth = 1.4,
+        );
+        _drawSpark(canvas, size, pts, col);
+        break;
+      case HomeWidgetService.workloadWidgetProvider:
+        _drawMiniWorkload(canvas, size);
+        break;
+      case HomeWidgetService.dayFlowWidgetProvider:
+        _drawMiniDayFlow(canvas, size);
+        break;
+      case HomeWidgetService.orbitRingsWidgetProvider:
+        _drawMiniRingsStrip(canvas, size);
+        break;
+      case HomeWidgetService.progressHubWidgetProvider:
+      default:
+        final ringArea = Size(size.height, size.height);
+        _drawRingsOnly(canvas, ringArea, snapshot.orbitRingsWeek.last);
+        canvas.save();
+        canvas.translate(size.height + 10, 0);
+        _drawSpark(
+          canvas,
+          Size(math.max(20, size.width - size.height - 10), size.height),
+          snapshot.momentumForRange(14).map((e) => e.momentumScore.toDouble()).toList(),
+          const Color(0xFF38BDF8),
+        );
+        canvas.restore();
+        break;
+    }
+  }
+
+  void _drawSpark(Canvas canvas, Size size, List<double> pts, Color col) {
+    final values = pts.any((v) => v > 0) ? pts : [38.0, 48.0, 45.0, 62.0, 74.0];
+    final maxV = values.fold<double>(100, math.max);
+    final path = Path();
+    for (int i = 0; i < values.length; i++) {
+      final x = 4 + (i / math.max(1, values.length - 1)) * (size.width - 8);
+      final y = size.height - 4 - (values[i] / maxV) * (size.height - 8);
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = col
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  void _drawMiniRadar(Canvas canvas, Size size) {
+    final center = Offset(size.width * 0.25, size.height / 2);
+    final r = (size.height / 2) - 4;
+    final n = snapshot.balanceAxes.length;
+    if (n < 3) return;
+    final path = Path();
+    for (int i = 0; i < n; i++) {
+      final ang = -math.pi / 2 + (i * 2 * math.pi / n);
+      final v = snapshot.balanceAxes[i].currentScore.clamp(15.0, 100.0) / 100.0;
+      final pt = Offset(
+        center.dx + math.cos(ang) * r * v,
+        center.dy + math.sin(ang) * r * v,
+      );
+      if (i == 0) {
+        path.moveTo(pt.dx, pt.dy);
+      } else {
+        path.lineTo(pt.dx, pt.dy);
+      }
+    }
+    path.close();
+    canvas.drawPath(
+      path,
+      Paint()..color = const Color(0xFF38BDF8).withValues(alpha: 0.25),
+    );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0xFF38BDF8)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+  }
+
+  void _drawMiniWorkload(Canvas canvas, Size size) {
+    final days = snapshot.workloadWeek;
+    final step = size.width / math.max(1, days.length);
+    for (int i = 0; i < days.length; i++) {
+      final d = days[i];
+      final cx = i * step + step / 2;
+      final pH = (d.plannedMinutes / 240.0).clamp(0.1, 1.0) * (size.height - 8);
+      final cH = (d.completedMinutes / 240.0).clamp(0.08, 1.0) * (size.height - 8);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(cx - 8, size.height - 4 - pH, 7, pH),
+          const Radius.circular(2),
+        ),
+        Paint()..color = const Color(0xFF94A3B8).withValues(alpha: 0.35),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(cx + 1, size.height - 4 - cH, 7, cH),
+          const Radius.circular(2),
+        ),
+        Paint()
+          ..color = d.isOverloaded
+              ? const Color(0xFFFBBF24)
+              : const Color(0xFF38BDF8),
+      );
+    }
+  }
+
+  void _drawMiniDayFlow(Canvas canvas, Size size) {
+    final days = snapshot.dayFlow14d;
+    final step = size.width / math.max(1, days.length);
+    const cols = [
+      Color(0xFFFBBF24),
+      Color(0xFF38BDF8),
+      Color(0xFF818CF8),
+      Color(0xFFC084FC),
+    ];
+    for (int i = 0; i < days.length; i++) {
+      final d = days[i];
+      final vals = [
+        d.focusMinutesByPart[DayPart.morning] ?? 0,
+        d.focusMinutesByPart[DayPart.afternoon] ?? 0,
+        d.focusMinutesByPart[DayPart.evening] ?? 0,
+        d.focusMinutesByPart[DayPart.night] ?? 0,
+      ];
+      double y = size.height - 4;
+      final x = i * step + 2;
+      final w = math.max(4.0, step - 4);
+      for (int s = 0; s < 4; s++) {
+        final h = (vals[s] / 120.0).clamp(0.03, 0.5) * (size.height - 8);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(x, y - h, w, math.max(1, h - 1)),
+            const Radius.circular(1.5),
+          ),
+          Paint()..color = cols[s],
+        );
+        y -= h;
+      }
+    }
+  }
+
+  void _drawRingsOnly(Canvas canvas, Size size, OrbitDayRings day) {
+    final c = Offset(size.width / 2, size.height / 2);
+    final maxR = (math.min(size.width, size.height) / 2) - 4;
+    final defs = [
+      (maxR, day.focusProgress, const Color(0xFF38BDF8)),
+      (maxR - 8, day.habitsProgress, const Color(0xFF34D399)),
+      (maxR - 16, day.tasksProgress, const Color(0xFF818CF8)),
+    ];
+    for (final (r, p, col) in defs) {
+      if (r <= 2) continue;
+      canvas.drawCircle(
+        c,
+        r,
+        Paint()
+          ..color = col.withValues(alpha: 0.16)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 5.5,
+      );
+      if (p > 0) {
+        canvas.drawArc(
+          Rect.fromCircle(center: c, radius: r),
+          -math.pi / 2,
+          2 * math.pi * p,
+          false,
+          Paint()
+            ..color = col
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 5.5
+            ..strokeCap = StrokeCap.round,
+        );
+      }
+    }
+  }
+
+  void _drawMiniRingsStrip(Canvas canvas, Size size) {
+    _drawRingsOnly(
+      canvas,
+      Size(size.height, size.height),
+      snapshot.orbitRingsWeek.last,
+    );
+    final week = snapshot.orbitRingsWeek;
+    final startX = size.height + 16;
+    final stepX = (size.width - startX - 8) / math.max(1, week.length);
+    for (int i = 0; i < week.length; i++) {
+      final cx = startX + i * stepX + stepX / 2;
+      final cy = size.height / 2;
+      canvas.drawCircle(
+        Offset(cx, cy),
+        8,
+        Paint()
+          ..color = week[i].allRingsClosed
+              ? const Color(0xFF34D399)
+              : const Color(0xFF38BDF8).withValues(alpha: 0.4)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.5,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _MiniProgressChartPainter old) =>
+      old.providerName != providerName || old.snapshot != snapshot;
+}
+

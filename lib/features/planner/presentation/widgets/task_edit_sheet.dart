@@ -320,6 +320,7 @@ class _TaskEditSheetState extends State<TaskEditSheet> {
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String?>(
                   initialValue: _goals.any((g) => g.id == _connectedGoalId) ? _connectedGoalId : null,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Linked Strategic Goal',
                     isDense: true,
@@ -327,7 +328,12 @@ class _TaskEditSheetState extends State<TaskEditSheet> {
                   ),
                   items: [
                     const DropdownMenuItem<String?>(value: null, child: Text('None')),
-                    ..._goals.map((g) => DropdownMenuItem<String?>(value: g.id, child: Text(g.title))),
+                    ..._goals.map(
+                      (g) => DropdownMenuItem<String?>(
+                        value: g.id,
+                        child: Text(g.title, overflow: TextOverflow.ellipsis),
+                      ),
+                    ),
                   ],
                   onChanged: (v) => setState(() => _connectedGoalId = v),
                 ),

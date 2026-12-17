@@ -11,6 +11,8 @@ import '../../../../shared/widgets/orbito_ambient_canvas.dart';
 import '../../../goals/data/repositories/goal_repository.dart';
 import '../../../habits/data/repositories/habit_repository.dart';
 import '../../../planner/data/repositories/planner_repository.dart';
+import '../../../vault/data/repositories/vault_repository.dart';
+import '../../../vault/presentation/widgets/vault_documents_view.dart';
 import '../../data/repositories/note_repository.dart';
 import '../../domain/models/folder.dart';
 import '../../domain/models/note.dart';
@@ -22,19 +24,23 @@ import '../widgets/note_card.dart';
 import '../widgets/note_editor_view.dart';
 
 class KnowledgeBaseScreen extends StatelessWidget {
-  const KnowledgeBaseScreen({super.key});
+  final String? initialTab;
+
+  const KnowledgeBaseScreen({super.key, this.initialTab});
 
   @override
   Widget build(BuildContext context) {
     return BlocProvider(
       create: (_) => NotesCubit(sl<NoteRepository>())..loadNotes(),
-      child: const _KnowledgeBaseView(),
+      child: _KnowledgeBaseView(initialTab: initialTab),
     );
   }
 }
 
 class _KnowledgeBaseView extends StatefulWidget {
-  const _KnowledgeBaseView();
+  final String? initialTab;
+
+  const _KnowledgeBaseView({this.initialTab});
 
   @override
   State<_KnowledgeBaseView> createState() => _KnowledgeBaseViewState();
@@ -44,10 +50,12 @@ class _KnowledgeBaseViewState extends State<_KnowledgeBaseView> {
   final _searchController = TextEditingController();
   bool _gridView = false;
   bool _mapView = false;
+  late bool _vaultView;
 
   @override
   void initState() {
     super.initState();
+    _vaultView = widget.initialTab?.toLowerCase() == 'vault';
     if (sl.isRegistered<SyncManager>()) {
       sl<SyncManager>().dataRevision.addListener(_onRemoteSync);
     }
@@ -255,20 +263,10 @@ class _KnowledgeBaseViewState extends State<_KnowledgeBaseView> {
                 screenWidth < 800 ? 96 : 32,
               ),
               children: [
-                // Editorial Second Brain Telemetry Hero Card
-                Container(
+                // Spatial Second Brain Telemetry Hero Card
+                CalmCard(
+                  elevatedGlow: true,
                   padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: isDark
-                          ? const [Color(0xFF141E18), Color(0xFF0E1411)]
-                          : const [Color(0xFFEDF3EE), Color(0xFFF6F5F0)],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: primaryColor.withValues(alpha: 0.25)),
-                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -317,6 +315,12 @@ class _KnowledgeBaseViewState extends State<_KnowledgeBaseView> {
                           _statChip('${pinned.length}', 'Pinned', const Color(0xFFD4A253), isDark),
                           _statChip('$linkedCount', 'Linked', const Color(0xFF4C9A9A), isDark),
                           _statChip('${tags.length}', 'Tags', const Color(0xFF9C8CE0), isDark),
+                          _statChip(
+                            '${sl.isRegistered<VaultRepository>() ? sl<VaultRepository>().getDocuments().length : 0}',
+                            'Files',
+                            const Color(0xFF38BDF8),
+                            isDark,
+                          ),
                           ActionChip(
                             avatar: Icon(
                               _mapView ? Icons.view_list_rounded : Icons.hub_rounded,
@@ -328,7 +332,26 @@ class _KnowledgeBaseViewState extends State<_KnowledgeBaseView> {
                               style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
                             ),
                             visualDensity: VisualDensity.compact,
-                            onPressed: () => setState(() => _mapView = !_mapView),
+                            onPressed: () => setState(() {
+                              _mapView = !_mapView;
+                              _vaultView = false;
+                            }),
+                          ),
+                          ActionChip(
+                            avatar: Icon(
+                              _vaultView ? Icons.notes_rounded : Icons.folder_shared_outlined,
+                              size: 14,
+                              color: const Color(0xFF38BDF8),
+                            ),
+                            label: Text(
+                              _vaultView ? 'Back to Notes' : 'Docs & PDF Vault',
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => setState(() {
+                              _vaultView = !_vaultView;
+                              _mapView = false;
+                            }),
                           ),
                         ],
                       ),
@@ -337,7 +360,9 @@ class _KnowledgeBaseViewState extends State<_KnowledgeBaseView> {
                 ),
                 const SizedBox(height: 14),
 
-                if (_mapView) ...[
+                if (_vaultView) ...[
+                  const VaultDocumentsView(),
+                ] else if (_mapView) ...[
                   KnowledgeConstellationView(
                     notes: state.notes,
                     folders: state.folders,
@@ -645,12 +670,14 @@ class _KnowledgeBaseViewState extends State<_KnowledgeBaseView> {
           return const SizedBox();
         },
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => _createNewNote(context),
-        backgroundColor: primaryColor,
-        foregroundColor: Colors.white,
-        child: const Icon(Icons.edit),
-      ),
+      floatingActionButton: _vaultView
+          ? null
+          : FloatingActionButton(
+              onPressed: () => _createNewNote(context),
+              backgroundColor: primaryColor,
+              foregroundColor: Colors.white,
+              child: const Icon(Icons.edit),
+            ),
     );
   }
 

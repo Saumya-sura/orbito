@@ -1,4 +1,5 @@
 import 'package:intl/intl.dart';
+import '../../../../core/services/app_preferences_controller.dart';
 import '../models/habit.dart';
 import '../models/habit_completion.dart';
 
@@ -92,7 +93,11 @@ class StreakCalculator {
     final isTodayCompleted = completionDates.contains(todayStr);
     final isTodayScheduled = habit.isScheduledOn(cursor);
 
-    if (isTodayScheduled && !isTodayCompleted) {
+    final prefs = AppPreferencesController();
+    final isTodayShielded =
+        isTodayCompleted || prefs.isDateInVacation(cursor);
+
+    if (isTodayScheduled && !isTodayShielded) {
       // Step back 1 day to check previous streak continuity
       cursor = cursor.subtract(const Duration(days: 1));
     }
@@ -106,7 +111,7 @@ class StreakCalculator {
       final isScheduled = habit.isScheduledOn(cursor);
       if (isScheduled) {
         final dateStr = DateFormat('yyyy-MM-dd').format(cursor);
-        if (completionDates.contains(dateStr)) {
+        if (completionDates.contains(dateStr) || prefs.isDateInVacation(cursor)) {
           streak++;
         } else {
           // Missed scheduled day: streak ends
@@ -134,6 +139,7 @@ class StreakCalculator {
     final now = DateTime.now();
     DateTime cursor = DateTime(habit.startDate.year, habit.startDate.month, habit.startDate.day);
     final today = DateTime(now.year, now.month, now.day);
+    final prefs = AppPreferencesController();
 
     int longestStreak = 0;
     int currentRun = 0;
@@ -141,7 +147,7 @@ class StreakCalculator {
     while (!cursor.isAfter(today)) {
       if (habit.isScheduledOn(cursor)) {
         final dateStr = DateFormat('yyyy-MM-dd').format(cursor);
-        if (completionDates.contains(dateStr)) {
+        if (completionDates.contains(dateStr) || prefs.isDateInVacation(cursor)) {
           currentRun++;
           if (currentRun > longestStreak) {
             longestStreak = currentRun;

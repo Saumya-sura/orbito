@@ -19,7 +19,9 @@ class AiReportCard extends StatelessWidget {
         // Executive Summary Card
         CalmCard(
           padding: const EdgeInsets.all(18),
-          backgroundColor: isDark ? CalmColors.darkSurfaceInset : CalmColors.lightPrimaryTint.withOpacity(0.5),
+          backgroundColor: isDark
+              ? CalmColors.darkSurfaceInset
+              : CalmColors.lightPrimaryTint.withValues(alpha: 0.5),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -111,7 +113,7 @@ class AiReportCard extends StatelessWidget {
         if (report.recommendedAdjustments.isNotEmpty) ...[
           CalmCard(
             padding: const EdgeInsets.all(16),
-            borderColor: primaryColor.withOpacity(0.4),
+            borderColor: primaryColor.withValues(alpha: 0.4),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

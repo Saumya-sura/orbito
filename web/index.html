@@ -75,6 +75,58 @@
   <meta name="apple-mobile-web-app-title" content="Orbito">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
+  <!-- Prevent stale HTML & auto-clear deprecated Flutter Service Worker caches on deploy -->
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+  <script>
+    (function () {
+      var buildId = '2026-12-16-goal-proof-power19-v5';
+      try {
+        var prev = localStorage.getItem('orbito_web_build_v');
+        if (prev !== buildId) {
+          localStorage.setItem('orbito_web_build_v', buildId);
+          var hadStale = false;
+          var tasks = [];
+          if ('serviceWorker' in navigator) {
+            tasks.push(
+              navigator.serviceWorker.getRegistrations().then(function (regs) {
+                if (regs.length > 0) hadStale = true;
+                return Promise.all(regs.map(function (r) { return r.unregister(); }));
+              })
+            );
+          }
+          if ('caches' in window) {
+            tasks.push(
+              caches.keys().then(function (keys) {
+                if (keys.length > 0) hadStale = true;
+                return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+              })
+            );
+          }
+          if (tasks.length > 0) {
+            Promise.all(tasks).finally(function () {
+              var guardKey = 'orbito_sw_reloaded_' + buildId;
+              if ((prev !== null || hadStale) && !sessionStorage.getItem(guardKey)) {
+                sessionStorage.setItem(guardKey, '1');
+                window.location.reload();
+              }
+            });
+            return;
+          }
+        }
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.addEventListener('controllerchange', function () {
+            if (!window.__orbitoSwReloading) {
+              window.__orbitoSwReloading = true;
+              window.location.reload();
+            }
+          });
+        }
+      } catch (_) {}
+    })();
+  </script>
+
   <!-- Favicon -->
   <link rel="icon" type="image/png" sizes="32x32" href="favicon.png"/>
   <link rel="manifest" href="manifest.json">

@@ -28,6 +28,34 @@ class SupabaseService {
       'pomodoro_minutes',
       'stack_order',
     ],
+    'goals': [
+      'current_value',
+      'target_value',
+      'target_unit',
+      'check_in_dates',
+    ],
+    'user_preferences': [
+      'visual_theme',
+      'daily_focus_quota_mins',
+      'weekly_focus_quota_mins',
+      'focus_rhyme_style',
+      'custom_focus_rhyme',
+      'auto_start_break_after_alarm',
+      'onboarding_completed',
+      'weekday_capacity_hours',
+      'weekend_capacity_hours',
+      'weekend_recharge_mode',
+      'sync_conflict_strategy',
+      'ui_density',
+      'vacation_mode_enabled',
+      'vacation_start_date',
+      'vacation_end_date',
+      'web_push_enabled',
+      'active_focus_handoff',
+    ],
+    'vault_files': [
+      'inline_b64',
+    ],
   };
 
   /// Upserts [data] to [table], retrying without optional schema-extension columns if
@@ -38,7 +66,11 @@ class SupabaseService {
     Map<String, dynamic> data,
   ) async {
     try {
-      await client.from(table).upsert(data);
+      if (table == 'user_preferences') {
+        await client.from(table).upsert(data, onConflict: 'user_id');
+      } else {
+        await client.from(table).upsert(data);
+      }
     } catch (e) {
       final optCols = optionalColumnsByTable[table];
       final msg = e.toString();
@@ -50,7 +82,11 @@ class SupabaseService {
       for (final c in optCols) {
         fallback.remove(c);
       }
-      await client.from(table).upsert(fallback);
+      if (table == 'user_preferences') {
+        await client.from(table).upsert(fallback, onConflict: 'user_id');
+      } else {
+        await client.from(table).upsert(fallback);
+      }
     }
   }
 

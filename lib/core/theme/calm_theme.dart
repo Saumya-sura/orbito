@@ -3,10 +3,17 @@ import 'package:google_fonts/google_fonts.dart';
 import 'color_palette.dart';
 
 class CalmTheme {
+  static final Map<String, ThemeData> _themeCache = {};
+
   static ThemeData get lightTheme => lightThemeFor(OrbitoThemePalettes.activeTheme);
   static ThemeData get darkTheme => darkThemeFor(OrbitoThemePalettes.activeTheme);
 
   static ThemeData lightThemeFor(OrbitoVisualTheme visualTheme) {
+    final key = 'l_${visualTheme.name}_${GoogleFonts.config.allowRuntimeFetching}';
+    return _themeCache.putIfAbsent(key, () => _buildLightTheme(visualTheme));
+  }
+
+  static ThemeData _buildLightTheme(OrbitoVisualTheme visualTheme) {
     final preset = OrbitoThemePalettes.forTheme(visualTheme);
     final p = preset.light;
     final baseTheme = ThemeData.light(useMaterial3: true).textTheme;
@@ -133,6 +140,11 @@ class CalmTheme {
   }
 
   static ThemeData darkThemeFor(OrbitoVisualTheme visualTheme) {
+    final key = 'd_${visualTheme.name}_${GoogleFonts.config.allowRuntimeFetching}';
+    return _themeCache.putIfAbsent(key, () => _buildDarkTheme(visualTheme));
+  }
+
+  static ThemeData _buildDarkTheme(OrbitoVisualTheme visualTheme) {
     final preset = OrbitoThemePalettes.forTheme(visualTheme);
     final p = preset.dark;
     final baseTheme = ThemeData.dark(useMaterial3: true).textTheme;

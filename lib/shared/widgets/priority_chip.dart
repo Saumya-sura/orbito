@@ -14,19 +14,19 @@ class PriorityChip extends StatelessWidget {
 
     switch (priority) {
       case Priority.urgent:
-        bg = CalmColors.priorityUrgent.withOpacity(0.12);
+        bg = CalmColors.priorityUrgent.withValues(alpha: 0.12);
         fg = CalmColors.priorityUrgent;
         break;
       case Priority.high:
-        bg = CalmColors.priorityHigh.withOpacity(0.12);
+        bg = CalmColors.priorityHigh.withValues(alpha: 0.12);
         fg = CalmColors.priorityHigh;
         break;
       case Priority.medium:
-        bg = CalmColors.priorityMedium.withOpacity(0.12);
+        bg = CalmColors.priorityMedium.withValues(alpha: 0.12);
         fg = CalmColors.priorityMedium;
         break;
       case Priority.low:
-        bg = CalmColors.priorityLow.withOpacity(0.12);
+        bg = CalmColors.priorityLow.withValues(alpha: 0.12);
         fg = CalmColors.priorityLow;
         break;
     }

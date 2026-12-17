@@ -1,28 +1,41 @@
 package com.example.orbito
 
+import android.app.Activity
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.PowerManager
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val focusAlarmChannelName = "com.example.orbito/focus_alarm"
     private val widgetLinksChannelName = "com.example.orbito/widget_links"
+    private val fileVaultChannelName = "com.example.orbito/file_vault"
+    private val pickDocumentReqCode = 9412
 
     private var focusAlarmChannel: MethodChannel? = null
     private var widgetLinksChannel: MethodChannel? = null
     private var pendingWidgetUri: String? = null
+    private var pendingPickResult: MethodChannel.Result? = null
 
     private fun extractWidgetUri(intent: Intent?): String? {
         val dataStr = intent?.dataString ?: return null
@@ -59,8 +72,55 @@ class MainActivity : FlutterActivity() {
                             result.success(requestPinWidgetSafe(providerName))
                         }
                     }
+                    "requestPinShortcutSafe" -> {
+                        val sId = call.argument<String>("shortcutId") ?: ""
+                        val label = call.argument<String>("label") ?: ""
+                        val routeUri = call.argument<String>("routeUri") ?: "orbito://action/open"
+                        if (sId.isBlank() || label.isBlank()) {
+                            result.success(false)
+                        } else {
+                            result.success(requestPinShortcutSafe(sId, label, routeUri))
+                        }
+                    }
                     else -> result.notImplemented()
                 }
+            }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            fileVaultChannelName
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "pickDocument" -> {
+                    if (pendingPickResult != null) {
+                        result.error("BUSY", "Document picker already active", null)
+                        return@setMethodCallHandler
+                    }
+                    pendingPickResult = result
+                    try {
+                        val pickerIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                        }
+                        startActivityForResult(pickerIntent, pickDocumentReqCode)
+                    } catch (e: Throwable) {
+                        pendingPickResult = null
+                        result.error("PICK_FAILED", e.message, null)
+                    }
+                }
+                "openOrSaveDocument" -> {
+                    val fileName = call.argument<String>("fileName") ?: "document"
+                    val mimeType = call.argument<String>("mimeType") ?: "application/octet-stream"
+                    val bytes = call.argument<ByteArray>("bytes")
+                    val forceDownload = call.argument<Boolean>("forceDownload") ?: false
+                    if (bytes == null) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    result.success(openOrSaveVaultDocument(fileName, mimeType, bytes, forceDownload))
+                }
+                else -> result.notImplemented()
             }
         }
 
@@ -382,6 +442,128 @@ class MainActivity : FlutterActivity() {
             awm.requestPinAppWidget(component, null, null)
         } catch (t: Throwable) {
             Log.w("OrbitoWidgets", "requestPinWidgetSafe failed for $providerName", t)
+            false
+        }
+    }
+
+    private fun requestPinShortcutSafe(
+        shortcutId: String,
+        label: String,
+        routeUri: String
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return try {
+            val sm = getSystemService(ShortcutManager::class.java) ?: return false
+            if (!sm.isRequestPinShortcutSupported) return false
+            val launchIntent = Intent(this, MainActivity::class.java).apply {
+                action = "es.antonborri.home_widget.action.LAUNCH"
+                data = Uri.parse(routeUri)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            val shortcut = ShortcutInfo.Builder(this, shortcutId)
+                .setShortLabel(label)
+                .setLongLabel(label)
+                .setIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
+                .setIntent(launchIntent)
+                .build()
+            sm.requestPinShortcut(shortcut, null)
+        } catch (t: Throwable) {
+            Log.w("OrbitoShortcuts", "requestPinShortcutSafe failed for $shortcutId", t)
+            false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == pickDocumentReqCode) {
+            val res = pendingPickResult
+            pendingPickResult = null
+            if (res == null) return
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                res.success(null)
+                return
+            }
+            val uri = data.data!!
+            try {
+                var displayName = "document"
+                contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0 && cursor.moveToFirst()) {
+                        displayName = cursor.getString(nameIdx) ?: displayName
+                    }
+                }
+                val mimeType = contentResolver.getType(uri) ?: "application/octet-stream"
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                if (bytes == null || bytes.size > 25 * 1024 * 1024) {
+                    res.success(null)
+                } else {
+                    res.success(
+                        mapOf(
+                            "fileName" to displayName,
+                            "mimeType" to mimeType,
+                            "bytes" to bytes
+                        )
+                    )
+                }
+            } catch (t: Throwable) {
+                Log.w("OrbitoVault", "Failed reading picked document", t)
+                res.success(null)
+            }
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private fun openOrSaveVaultDocument(
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray,
+        forceDownload: Boolean
+    ): Boolean {
+        val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        if (forceDownload && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return try {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                    put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Orbito")
+                }
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return false
+                contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return false
+                true
+            } catch (t: Throwable) {
+                Log.w("OrbitoVault", "MediaStore Downloads write failed", t)
+                false
+            }
+        }
+
+        return try {
+            val cacheSubdir = File(cacheDir, "vault_cache").apply { mkdirs() }
+            val outFile = File(cacheSubdir, safeName)
+            outFile.writeBytes(bytes)
+            val contentUri = FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                outFile
+            )
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                startActivity(viewIntent)
+            } catch (_: Throwable) {
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = mimeType
+                    putExtra(Intent.EXTRA_STREAM, contentUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(Intent.createChooser(shareIntent, "Open or Save $fileName"))
+            }
+            true
+        } catch (t: Throwable) {
+            Log.w("OrbitoVault", "FileProvider open failed", t)
             false
         }
     }

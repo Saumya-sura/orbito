@@ -29,6 +29,9 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
   final _descController = TextEditingController();
   final _milestoneController = TextEditingController();
   final _customDaysController = TextEditingController();
+  final _currentValueController = TextEditingController();
+  final _targetValueController = TextEditingController();
+  final _targetUnitController = TextEditingController();
   late GoalTimeframe _timeframe;
   late DateTime _targetDate;
   String _category = 'Career';
@@ -63,6 +66,17 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
       _targetDate = g.targetDate;
       _category = g.category;
       _priority = g.priority;
+      if (g.hasNumericTarget) {
+        _currentValueController.text =
+            g.currentValue == g.currentValue.roundToDouble()
+                ? g.currentValue.round().toString()
+                : g.currentValue.toStringAsFixed(1);
+        _targetValueController.text =
+            g.targetValue! == g.targetValue!.roundToDouble()
+                ? g.targetValue!.round().toString()
+                : g.targetValue!.toStringAsFixed(1);
+        _targetUnitController.text = g.targetUnit;
+      }
       _milestones.addAll(
         g.milestones.map((m) => (id: m.id, title: m.title, isCompleted: m.isCompleted)),
       );
@@ -88,6 +102,9 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
     _descController.dispose();
     _milestoneController.dispose();
     _customDaysController.dispose();
+    _currentValueController.dispose();
+    _targetValueController.dispose();
+    _targetUnitController.dispose();
     super.dispose();
   }
 
@@ -126,6 +143,14 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
       );
     }).toList();
 
+    final parsedTarget = double.tryParse(_targetValueController.text.trim());
+    final hasTarget = parsedTarget != null && parsedTarget > 0;
+    final parsedCurrent = double.tryParse(_currentValueController.text.trim()) ?? 0;
+    final cleanUnit = _targetUnitController.text.trim();
+    final initialPct = hasTarget
+        ? ((parsedCurrent / parsedTarget) * 100).round().clamp(0, 100)
+        : (widget.goal?.progressPercentage ?? 0);
+
     final goal = Goal(
       id: goalId,
       title: title,
@@ -135,7 +160,11 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
       category: _category,
       priority: _priority,
       status: widget.goal?.status ?? GoalStatus.active,
-      progressPercentage: widget.goal?.progressPercentage ?? 0,
+      progressPercentage: initialPct,
+      currentValue: hasTarget ? parsedCurrent : 0,
+      targetValue: hasTarget ? parsedTarget : null,
+      targetUnit: cleanUnit,
+      checkInDates: widget.goal?.checkInDates ?? const [],
       milestones: milestoneObjects,
       createdAt: widget.goal?.createdAt ?? DateTime.now(),
       updatedAt: DateTime.now(),
@@ -181,7 +210,7 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
-                value: _category,
+                initialValue: _category,
                 isExpanded: true,
                 decoration: const InputDecoration(
                   labelText: 'Category',
@@ -307,6 +336,56 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
               ),
               const SizedBox(height: 14),
 
+              const Text(
+                'Optional Counter Target (e.g., 20 problems, 6 modules)',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  SizedBox(
+                    width: 82,
+                    child: TextField(
+                      controller: _currentValueController,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Done',
+                        hintText: '0',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 86,
+                    child: TextField(
+                      controller: _targetValueController,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Target',
+                        hintText: '20',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _targetUnitController,
+                      decoration: const InputDecoration(
+                        labelText: 'Unit',
+                        hintText: 'tasks / hrs',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+
               // Milestones Input
               const Text('Milestones / Key Results', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
               const SizedBox(height: 6),
@@ -338,11 +417,10 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
                   child: ReorderableListView.builder(
                     buildDefaultDragHandles: false,
                     itemCount: _milestones.length,
-                    onReorder: (oldIdx, newIdx) {
+                    onReorderItem: (oldIdx, newIdx) {
                       setState(() {
-                        final target = newIdx > oldIdx ? newIdx - 1 : newIdx;
                         final item = _milestones.removeAt(oldIdx);
-                        _milestones.insert(target, item);
+                        _milestones.insert(newIdx, item);
                       });
                     },
                     itemBuilder: (ctx, idx) {

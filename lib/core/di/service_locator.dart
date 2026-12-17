@@ -11,6 +11,7 @@ import '../../features/knowledge_base/data/repositories/note_repository.dart';
 import '../../features/insights/data/repositories/insights_repository.dart';
 import '../../features/assistant/data/repositories/assistant_repository.dart';
 import '../../features/focus/data/repositories/focus_repository.dart';
+import '../../features/vault/data/repositories/vault_repository.dart';
 
 final sl = GetIt.instance;
 
@@ -107,6 +108,13 @@ Future<void> initServiceLocator() async {
       habitRepo: sl<HabitRepository>(),
       goalRepo: sl<GoalRepository>(),
       noteRepo: sl<NoteRepository>(),
+    ),
+  );
+
+  sl.registerLazySingleton<VaultRepository>(
+    () => VaultRepository(
+      sl<LocalStorageService>(),
+      sl<SupabaseService>(),
     ),
   );
 

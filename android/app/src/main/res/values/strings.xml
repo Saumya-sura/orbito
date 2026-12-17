@@ -9,4 +9,19 @@
     <string name="widget_desc_consistency">7-day consistency dot heatmap and active unbroken habit streak.</string>
     <string name="widget_desc_note">Displays your pinned Second Brain Knowledge Base note and opens Notes on tap.</string>
     <string name="widget_desc_read_later">Surfaces saved Read-Later articles with reading-time estimate.</string>
+    <string name="widget_desc_progress_momentum">30-Day Unified Momentum trend line across Focus, Habits &amp; Tasks.</string>
+    <string name="widget_desc_progress_radar">6-Axis Life Balance Radar comparing This Week vs. Last Week.</string>
+    <string name="widget_desc_progress_goal">Goal Pace Burnup tracking Ideal diagonal vs. Actual milestones.</string>
+    <string name="widget_desc_progress_workload">Planned vs. Completed weekly bars &amp; overload flags.</string>
+    <string name="widget_desc_progress_dayflow">14-Day Day-Flow stacked stream across Morning, Afternoon, Evening &amp; Night.</string>
+    <string name="widget_desc_progress_rings">Concentric Focus, Habits &amp; Tasks Orbit Rings + 7-day closure strip.</string>
+    <string name="widget_desc_progress_hub">All-in-One Orbital Progress Hub combining Rings, Momentum Curve &amp; KPIs.</string>
+    <string name="shortcut_focus_short">Focus 25m</string>
+    <string name="shortcut_focus_long">Start 25m Pomodoro Focus</string>
+    <string name="shortcut_capture_short">Quick Capture</string>
+    <string name="shortcut_capture_long">Capture Task or Link</string>
+    <string name="shortcut_planner_short">Daily Plan</string>
+    <string name="shortcut_planner_long">Open Today\'s Planner</string>
+    <string name="shortcut_progress_short">Progress Hub</string>
+    <string name="shortcut_progress_long">View All 7 Progress Trackers</string>
 </resources>

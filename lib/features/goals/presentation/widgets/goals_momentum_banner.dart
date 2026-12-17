@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/theme/color_palette.dart';
 import '../../../../shared/models/common_enums.dart';
 import '../../domain/models/goal.dart';
+import '../../domain/services/goal_progress_linker.dart';
 
 /// Shared hero momentum overview card for Weekly and Monthly goal views.
 class GoalsMomentumBanner extends StatelessWidget {
@@ -27,8 +28,11 @@ class GoalsMomentumBanner extends StatelessWidget {
     final mutedText = isDark ? CalmColors.darkTextMuted : CalmColors.lightTextMuted;
 
     final totalGoals = goals.length;
-    final completedGoals = goals
-        .where((g) => g.status == GoalStatus.completed || g.calculateEffectiveProgress() >= 100)
+    final summaries = goals
+        .map((g) => GoalProgressLinker.computeExecutionSummaryFromStorage(g))
+        .toList();
+    final completedGoals = summaries
+        .where((s) => s.goal.status == GoalStatus.completed || s.effectiveProgressPercent >= 100)
         .length;
     final totalMilestones = goals.fold<int>(0, (sum, g) => sum + g.milestones.length);
     final doneMilestones = goals.fold<int>(
@@ -37,7 +41,8 @@ class GoalsMomentumBanner extends StatelessWidget {
     );
     final avgProgress = totalGoals == 0
         ? 0
-        : (goals.fold<int>(0, (sum, g) => sum + g.calculateEffectiveProgress()) / totalGoals).round();
+        : (summaries.fold<int>(0, (sum, s) => sum + s.effectiveProgressPercent) / totalGoals)
+            .round();
 
     return Container(
       padding: const EdgeInsets.all(16),

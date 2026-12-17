@@ -5,10 +5,40 @@
     "display": "standalone",
     "background_color": "#090E1A",
     "theme_color": "#090E1A",
-    "description": "Calm Personal Life Management OS with Focus Centre, Planner Time-Blocking, Habits, Notes, and Spatial Cloud Sync.",
+    "description": "Calm Personal Life Management OS with Focus Centre, Planner Time-Blocking, Habits, Second Brain File Vault, Progress Trackers, and Cloud Sync.",
     "orientation": "portrait-primary",
     "categories": ["productivity", "lifestyle", "utilities"],
     "prefer_related_applications": false,
+    "shortcuts": [
+        {
+            "name": "Quick Capture",
+            "short_name": "Capture",
+            "description": "Capture a new task or thought immediately",
+            "url": "./#/?action=capture",
+            "icons": [{ "src": "icons/Icon-192.png", "sizes": "192x192" }]
+        },
+        {
+            "name": "Start 25m Focus",
+            "short_name": "Focus 25m",
+            "description": "Launch Pomodoro Focus Centre",
+            "url": "./#/focus?mode=pomodoro",
+            "icons": [{ "src": "icons/Icon-192.png", "sizes": "192x192" }]
+        },
+        {
+            "name": "Document & PDF Vault",
+            "short_name": "File Vault",
+            "description": "Open your cross-device resumes, PDFs & docs",
+            "url": "./#/notes?tab=vault",
+            "icons": [{ "src": "icons/Icon-192.png", "sizes": "192x192" }]
+        },
+        {
+            "name": "Progress Trackers (7)",
+            "short_name": "Progress",
+            "description": "View Orbit Rings, Momentum & Goal Burnup",
+            "url": "./#/insights?tab=progress",
+            "icons": [{ "src": "icons/Icon-192.png", "sizes": "192x192" }]
+        }
+    ],
     "icons": [
         {
             "src": "icons/Icon-192.png",

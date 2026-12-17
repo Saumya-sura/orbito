@@ -42,6 +42,7 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> {
       context: context,
       builder: (ctx) => HabitFormDialog(habit: _item.habit),
     );
+    if (!mounted) return;
     if (updated != null) {
       widget.onUpdate(updated);
       Navigator.pop(context);
@@ -261,7 +262,9 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> {
                   isDone
                       ? Icons.check_circle
                       : (isScheduled ? Icons.radio_button_unchecked : Icons.remove_circle_outline),
-                  color: isDone ? primaryColor : (isScheduled ? Colors.grey : Colors.grey.withOpacity(0.4)),
+                  color: isDone
+                      ? primaryColor
+                      : (isScheduled ? Colors.grey : Colors.grey.withValues(alpha: 0.4)),
                 ),
                 title: Text(
                   DateFormat('EEEE, MMM d').format(date),

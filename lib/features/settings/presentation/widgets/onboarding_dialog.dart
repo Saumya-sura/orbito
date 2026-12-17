@@ -281,8 +281,9 @@ class _OnboardingDialogState extends State<OnboardingDialog> {
       actions: [
         TextButton(
           onPressed: () async {
+            final nav = Navigator.of(context);
             await prefs.setOnboardingCompleted(true);
-            if (mounted) Navigator.of(context).pop();
+            if (mounted) nav.pop();
           },
           child: const Text('Skip'),
         ),

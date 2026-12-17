@@ -1,3 +1,4 @@
+import 'package:intl/intl.dart';
 import '../../../../core/di/service_locator.dart';
 import '../../../../core/network/supabase_service.dart';
 import '../../../../core/storage/local_storage_service.dart';
@@ -38,7 +39,11 @@ class GoalRepository {
     if (_supabase.isInitialized && _supabase.isAuthenticated && _supabase.currentUser != null) {
       try {
         map['user_id'] = _supabase.currentUser!.id;
-        await _supabase.client!.from('goals').upsert(map);
+        await SupabaseService.upsertWithOptionalColumnFallback(
+          _supabase.client!,
+          'goals',
+          map,
+        );
       } catch (_) {
         await _storage.addToSyncQueue('goal_${goal.id}', {
           'table': 'goals',
@@ -103,5 +108,67 @@ class GoalRepository {
     );
 
     await saveGoal(updated);
+  }
+
+  Future<void> incrementNumericTarget(String goalId, double delta) async {
+    final goal = getAllGoals().where((g) => g.id == goalId).firstOrNull;
+    if (goal == null || !goal.hasNumericTarget) return;
+    final maxVal = goal.targetValue!;
+    final nextVal = (goal.currentValue + delta).clamp(0.0, maxVal * 2);
+    final pct = ((nextVal / maxVal) * 100).round().clamp(0, 100);
+    await saveGoal(
+      goal.copyWith(
+        currentValue: nextVal,
+        progressPercentage: pct,
+        status: nextVal >= maxVal ? GoalStatus.completed : GoalStatus.active,
+        updatedAt: DateTime.now(),
+      ),
+    );
+  }
+
+  Future<void> setManualProgress(
+    String goalId,
+    int percent, {
+    bool? markCompleted,
+  }) async {
+    final goal = getAllGoals().where((g) => g.id == goalId).firstOrNull;
+    if (goal == null) return;
+    final clamped = percent.clamp(0, 100);
+    final isComplete = markCompleted ?? (clamped >= 100);
+    await saveGoal(
+      goal.copyWith(
+        progressPercentage: isComplete ? 100 : clamped,
+        status: isComplete ? GoalStatus.completed : GoalStatus.active,
+        updatedAt: DateTime.now(),
+      ),
+    );
+  }
+
+  Future<void> toggleCheckInDate(String goalId, {DateTime? date}) async {
+    final goal = getAllGoals().where((g) => g.id == goalId).firstOrNull;
+    if (goal == null) return;
+    final dayStr = DateFormat('yyyy-MM-dd').format(date ?? DateTime.now());
+    final dates = List<String>.from(goal.checkInDates);
+    int nextPct = goal.progressPercentage;
+    if (dates.contains(dayStr)) {
+      dates.remove(dayStr);
+      if (goal.milestones.isEmpty && !goal.hasNumericTarget && nextPct >= 10) {
+        nextPct = (nextPct - 10).clamp(0, 100);
+      }
+    } else {
+      dates.add(dayStr);
+      dates.sort();
+      if (goal.milestones.isEmpty && !goal.hasNumericTarget) {
+        nextPct = (nextPct + 10).clamp(0, 100);
+      }
+    }
+    await saveGoal(
+      goal.copyWith(
+        checkInDates: dates,
+        progressPercentage: nextPct,
+        status: nextPct >= 100 ? GoalStatus.completed : goal.status,
+        updatedAt: DateTime.now(),
+      ),
+    );
   }
 }

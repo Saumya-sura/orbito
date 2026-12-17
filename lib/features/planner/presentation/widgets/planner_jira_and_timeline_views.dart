@@ -8,6 +8,7 @@ import '../../../../shared/widgets/day_part_badge.dart';
 import '../../../../shared/widgets/priority_chip.dart';
 import '../../../habits/presentation/cubit/habits_state.dart';
 import '../../domain/models/task_item.dart';
+import 'planner_power_sheets.dart';
 
 /// Deterministic auto-scheduler and time parsing helpers for Planner Timeline.
 class PlannerScheduleHelper {
@@ -90,13 +91,15 @@ class PlannerScheduleHelper {
 }
 
 /// Jira-style horizontal lane board allowing drag-and-drop movement of tasks between
-/// Morning, Afternoon, Evening, Night, and Anytime buckets.
+/// Anytime, Morning, Afternoon, Evening, and Night buckets.
 class PlannerDayBoardView extends StatelessWidget {
   final List<TaskItem> tasks;
   final void Function(TaskItem task, DayPart targetPart) onMoveTaskToDayPart;
   final void Function(TaskItem task) onToggleTask;
   final void Function(TaskItem task) onFocusTask;
   final void Function(DayPart part) onAddTaskInDayPart;
+
+  static List<DayPart> get _boardLanes => DayPart.ordered;
 
   const PlannerDayBoardView({
     super.key,
@@ -116,20 +119,62 @@ class PlannerDayBoardView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Padding(
-          padding: EdgeInsets.only(bottom: 10),
+          padding: EdgeInsets.only(bottom: 6),
           child: Text(
-            'DAY BOARD (DRAG TICKETS ACROSS MORNING, AFTERNOON, EVENING, NIGHT & ANYTIME)',
-            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.9, color: Colors.grey),
+            'JIRA DAY BOARD — DRAG TICKETS ACROSS ANYTIME, MORNING, AFTERNOON, EVENING & NIGHT',
+            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.85, color: Colors.grey),
           ),
         ),
-        SizedBox(
-          height: 460,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: DayPart.ordered.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 12),
-            itemBuilder: (ctx, i) {
-              final part = DayPart.ordered[i];
+        // Always-visible 5-slot Quick Drop Bar (lets phone users drop onto off-screen lanes effortlessly)
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: _boardLanes.map((part) {
+            final accent = part.accentColor(isDark);
+            final count = tasks.where((t) => t.dayPart == part).length;
+            return DragTarget<TaskItem>(
+              onWillAcceptWithDetails: (details) => details.data.dayPart != part,
+              onAcceptWithDetails: (details) => onMoveTaskToDayPart(details.data, part),
+              builder: (context, candidateData, _) {
+                final hovered = candidateData.isNotEmpty;
+                return AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: hovered
+                        ? accent.withValues(alpha: 0.25)
+                        : accent.withValues(alpha: isDark ? 0.10 : 0.08),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: hovered ? accent : accent.withValues(alpha: 0.35),
+                      width: hovered ? 1.8 : 1.0,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(part.icon, size: 13, color: accent),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${part.displayName} ($count)',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: hovered ? FontWeight.w800 : FontWeight.w600,
+                          color: hovered ? accent : null,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 12),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final fitAllDesktop = constraints.maxWidth >= 1040;
+            Widget buildLane(DayPart part, {double? fixedWidth}) {
               final laneTasks = tasks.where((t) => t.dayPart == part).toList()
                 ..sort(
                   (a, b) => ItemStackSorter.compare(
@@ -157,7 +202,7 @@ class PlannerDayBoardView extends StatelessWidget {
                   final isHovered = candidateData.isNotEmpty;
                   return AnimatedContainer(
                     duration: const Duration(milliseconds: 160),
-                    width: 248,
+                    width: fixedWidth,
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: isHovered
@@ -181,6 +226,8 @@ class PlannerDayBoardView extends StatelessWidget {
                             Expanded(
                               child: Text(
                                 part.displayName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
                               ),
                             ),
@@ -214,7 +261,8 @@ class PlannerDayBoardView extends StatelessWidget {
                           child: laneTasks.isEmpty
                               ? Center(
                                   child: Text(
-                                    isHovered ? 'Drop task here' : 'Drag ticket here',
+                                    isHovered ? 'Drop ticket here' : 'Drag ticket here',
+                                    textAlign: TextAlign.center,
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       color: isHovered ? accent : Colors.grey,
@@ -227,39 +275,29 @@ class PlannerDayBoardView extends StatelessWidget {
                                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                                   itemBuilder: (_, idx) {
                                     final task = laneTasks[idx];
-                                    return Draggable<TaskItem>(
+                                    final ticket = _BoardTicketCard(
+                                      task: task,
+                                      accent: accent,
+                                      primaryColor: primaryColor,
+                                      onToggle: () => onToggleTask(task),
+                                      onFocus: () => onFocusTask(task),
+                                      onMoveToPart: (target) => onMoveTaskToDayPart(task, target),
+                                    );
+                                    return LongPressDraggable<TaskItem>(
                                       data: task,
                                       feedback: Material(
                                         elevation: 8,
                                         borderRadius: BorderRadius.circular(12),
                                         child: SizedBox(
                                           width: 224,
-                                          child: _BoardTicketCard(
-                                            task: task,
-                                            accent: accent,
-                                            primaryColor: primaryColor,
-                                            onToggle: () {},
-                                            onFocus: () {},
-                                          ),
+                                          child: ticket,
                                         ),
                                       ),
                                       childWhenDragging: Opacity(
                                         opacity: 0.35,
-                                        child: _BoardTicketCard(
-                                          task: task,
-                                          accent: accent,
-                                          primaryColor: primaryColor,
-                                          onToggle: () {},
-                                          onFocus: () {},
-                                        ),
+                                        child: ticket,
                                       ),
-                                      child: _BoardTicketCard(
-                                        task: task,
-                                        accent: accent,
-                                        primaryColor: primaryColor,
-                                        onToggle: () => onToggleTask(task),
-                                        onFocus: () => onFocusTask(task),
-                                      ),
+                                      child: ticket,
                                     );
                                   },
                                 ),
@@ -269,8 +307,32 @@ class PlannerDayBoardView extends StatelessWidget {
                   );
                 },
               );
-            },
-          ),
+            }
+
+            if (fitAllDesktop) {
+              return SizedBox(
+                height: 480,
+                child: Row(
+                  children: [
+                    for (int i = 0; i < _boardLanes.length; i++) ...[
+                      Expanded(child: buildLane(_boardLanes[i])),
+                      if (i < _boardLanes.length - 1) const SizedBox(width: 10),
+                    ],
+                  ],
+                ),
+              );
+            }
+
+            return SizedBox(
+              height: 460,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: _boardLanes.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 12),
+                itemBuilder: (_, i) => buildLane(_boardLanes[i], fixedWidth: 248),
+              ),
+            );
+          },
         ),
       ],
     );
@@ -283,6 +345,7 @@ class _BoardTicketCard extends StatelessWidget {
   final Color primaryColor;
   final VoidCallback onToggle;
   final VoidCallback onFocus;
+  final ValueChanged<DayPart> onMoveToPart;
 
   const _BoardTicketCard({
     required this.task,
@@ -290,6 +353,7 @@ class _BoardTicketCard extends StatelessWidget {
     required this.primaryColor,
     required this.onToggle,
     required this.onFocus,
+    required this.onMoveToPart,
   });
 
   @override
@@ -333,7 +397,59 @@ class _BoardTicketCard extends StatelessWidget {
                   ),
                 ),
               ),
-              const Icon(Icons.drag_indicator_rounded, size: 15, color: Colors.grey),
+              PopupMenuButton<DayPart>(
+                tooltip: 'Move to Morning / Afternoon / Evening / Night / Anytime',
+                icon: const Icon(Icons.swap_horiz_rounded, size: 15, color: Colors.grey),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                onSelected: onMoveToPart,
+                itemBuilder: (ctx) => DayPart.ordered
+                    .map(
+                      (p) => PopupMenuItem<DayPart>(
+                        value: p,
+                        child: Row(
+                          children: [
+                            Icon(p.icon, size: 15, color: p.accentColor(isDark)),
+                            const SizedBox(width: 8),
+                            Text(
+                              p.displayName,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: task.dayPart == p ? FontWeight.w800 : FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                    .toList(),
+              ),
+              Draggable<TaskItem>(
+                data: task,
+                feedback: Material(
+                  elevation: 8,
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    width: 210,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: isDark ? CalmColors.darkSurface : CalmColors.lightSurface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: accent, width: 1.5),
+                    ),
+                    child: Text(
+                      task.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+                child: const Tooltip(
+                  message: 'Drag ticket to another DayPart',
+                  child: Icon(Icons.drag_indicator_rounded, size: 16, color: Colors.grey),
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 6),
@@ -1510,39 +1626,399 @@ class _PlannerSomedayShelfViewState extends State<PlannerSomedayShelfView> {
           )
         else
           ...widget.somedayTasks.map(
-            (t) => Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: CalmCard(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: Row(
-                  children: [
-                    Icon(Icons.inventory_2_outlined, size: 17, color: primaryColor),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(t.title, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
-                          Text('${t.estimatedDurationMinutes}m • ${t.priority.displayName}',
-                              style: const TextStyle(fontSize: 11, color: Colors.grey)),
-                        ],
+            (t) {
+              final staleDays = StaleBacklogHelper.staleAgeDaysForTask(t);
+              final staleBadge = StaleBacklogHelper.badgeLabelForAgeDays(staleDays);
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: CalmCard(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  child: Row(
+                    children: [
+                      Icon(Icons.inventory_2_outlined, size: 17, color: primaryColor),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(t.title, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                                ),
+                                if (staleBadge != null) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: (staleDays >= 30 ? CalmColors.error : CalmColors.warning)
+                                          .withValues(alpha: 0.16),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      staleBadge,
+                                      style: TextStyle(
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: staleDays >= 30 ? CalmColors.error : CalmColors.warning,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            Text('${t.estimatedDurationMinutes}m • ${t.priority.displayName}',
+                                style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                          ],
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => widget.onPullToToday(t),
+                        icon: Icon(Icons.today_rounded, size: 15, color: primaryColor),
+                        label: const Text('Today', style: TextStyle(fontSize: 11)),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 16, color: Colors.grey),
+                        tooltip: 'Remove',
+                        onPressed: () => widget.onDeleteSomeday(t),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+      ],
+    );
+  }
+}
+
+/// #57 Workflow Status Swimlanes (`Not Started | In Progress | Blocked | Done`)
+/// allowing Jira-style drag-and-drop across task statuses alongside DayPart stacks.
+class PlannerStatusBoardView extends StatelessWidget {
+  final List<TaskItem> tasks;
+  final void Function(TaskItem task, TaskStatus targetStatus) onMoveTaskToStatus;
+  final void Function(TaskItem task) onToggleTask;
+  final void Function(TaskItem task) onFocusTask;
+
+  const PlannerStatusBoardView({
+    super.key,
+    required this.tasks,
+    required this.onMoveTaskToStatus,
+    required this.onToggleTask,
+    required this.onFocusTask,
+  });
+
+  static const List<TaskStatus> _statusLanes = [
+    TaskStatus.notStarted,
+    TaskStatus.inProgress,
+    TaskStatus.blocked,
+    TaskStatus.completed,
+  ];
+
+  static Color _statusAccent(TaskStatus st, bool isDark) {
+    switch (st) {
+      case TaskStatus.notStarted:
+        return isDark ? CalmColors.darkPrimary : CalmColors.lightPrimary;
+      case TaskStatus.inProgress:
+        return const Color(0xFF38BDF8);
+      case TaskStatus.blocked:
+        return CalmColors.priorityHigh;
+      case TaskStatus.completed:
+        return CalmColors.success;
+      case TaskStatus.cancelled:
+        return Colors.grey;
+    }
+  }
+
+  static IconData _statusIcon(TaskStatus st) {
+    switch (st) {
+      case TaskStatus.notStarted:
+        return Icons.radio_button_unchecked_rounded;
+      case TaskStatus.inProgress:
+        return Icons.pending_actions_rounded;
+      case TaskStatus.blocked:
+        return Icons.block_rounded;
+      case TaskStatus.completed:
+        return Icons.check_circle_rounded;
+      case TaskStatus.cancelled:
+        return Icons.cancel_outlined;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primaryColor = isDark ? CalmColors.darkPrimary : CalmColors.lightPrimary;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'WORKFLOW STATUS SWIMLANES — DRAG TICKET TO TRANSITION STATE',
+          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, letterSpacing: 1.0, color: Colors.grey),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: _statusLanes.map((st) {
+            final count = tasks.where((t) => t.status == st).length;
+            final accent = _statusAccent(st, isDark);
+            return DragTarget<TaskItem>(
+              onWillAcceptWithDetails: (d) => d.data.status != st,
+              onAcceptWithDetails: (d) => onMoveTaskToStatus(d.data, st),
+              builder: (context, candidates, _) {
+                final hovered = candidates.isNotEmpty;
+                return AnimatedContainer(
+                  duration: const Duration(milliseconds: 120),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: hovered
+                        ? accent.withValues(alpha: 0.25)
+                        : accent.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: hovered ? accent : accent.withValues(alpha: 0.3),
+                      width: hovered ? 1.8 : 1.0,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(_statusIcon(st), size: 13, color: accent),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${st.displayName} ($count)',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: hovered ? FontWeight.w800 : FontWeight.w600,
+                          color: hovered ? accent : null,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 12),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final fitDesktop = constraints.maxWidth >= 900;
+            Widget buildColumn(TaskStatus st, {double? width}) {
+              final laneTasks = tasks.where((t) => t.status == st).toList();
+              final accent = _statusAccent(st, isDark);
+              return DragTarget<TaskItem>(
+                onWillAcceptWithDetails: (d) => d.data.status != st,
+                onAcceptWithDetails: (d) => onMoveTaskToStatus(d.data, st),
+                builder: (context, candidates, _) {
+                  final hovered = candidates.isNotEmpty;
+                  return AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    width: width,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: hovered
+                          ? accent.withValues(alpha: isDark ? 0.2 : 0.12)
+                          : (isDark ? CalmColors.darkSurface : CalmColors.lightSurface),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: hovered ? accent : accent.withValues(alpha: 0.28),
+                        width: hovered ? 2.0 : 1.0,
                       ),
                     ),
-                    TextButton.icon(
-                      onPressed: () => widget.onPullToToday(t),
-                      icon: Icon(Icons.today_rounded, size: 15, color: primaryColor),
-                      label: const Text('Today', style: TextStyle(fontSize: 11)),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(_statusIcon(st), size: 16, color: accent),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                st.displayName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: accent.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                '${laneTasks.length}',
+                                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: accent),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const Divider(height: 14),
+                        Expanded(
+                          child: laneTasks.isEmpty
+                              ? Center(
+                                  child: Text(
+                                    hovered ? 'Drop here' : 'No ${st.displayName.toLowerCase()}',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: hovered ? accent : Colors.grey,
+                                      fontWeight: hovered ? FontWeight.w700 : FontWeight.normal,
+                                    ),
+                                  ),
+                                )
+                              : ListView.separated(
+                                  itemCount: laneTasks.length,
+                                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                                  itemBuilder: (_, idx) {
+                                    final task = laneTasks[idx];
+                                    final ticket = Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: isDark
+                                            ? CalmColors.darkSurfaceInset
+                                            : CalmColors.lightSurfaceInset,
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(color: accent.withValues(alpha: 0.22)),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              GestureDetector(
+                                                onTap: () => onToggleTask(task),
+                                                child: Icon(
+                                                  task.isCompleted
+                                                      ? Icons.check_box_rounded
+                                                      : Icons.check_box_outline_blank_rounded,
+                                                  size: 17,
+                                                  color: task.isCompleted ? primaryColor : Colors.grey,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Expanded(
+                                                child: Text(
+                                                  task.title,
+                                                  maxLines: 2,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    decoration: task.isCompleted
+                                                        ? TextDecoration.lineThrough
+                                                        : null,
+                                                  ),
+                                                ),
+                                              ),
+                                              PopupMenuButton<TaskStatus>(
+                                                icon: const Icon(Icons.swap_horiz_rounded, size: 15, color: Colors.grey),
+                                                padding: EdgeInsets.zero,
+                                                constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                                                onSelected: (target) => onMoveTaskToStatus(task, target),
+                                                itemBuilder: (_) => _statusLanes
+                                                    .map(
+                                                      (s) => PopupMenuItem(
+                                                        value: s,
+                                                        child: Text(s.displayName, style: const TextStyle(fontSize: 12)),
+                                                      ),
+                                                    )
+                                                    .toList(),
+                                              ),
+                                              Draggable<TaskItem>(
+                                                data: task,
+                                                feedback: Material(
+                                                  elevation: 8,
+                                                  borderRadius: BorderRadius.circular(12),
+                                                  child: Container(
+                                                    width: 210,
+                                                    padding: const EdgeInsets.all(10),
+                                                    color: isDark
+                                                        ? CalmColors.darkSurface
+                                                        : CalmColors.lightSurface,
+                                                    child: Text(
+                                                      task.title,
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                                    ),
+                                                  ),
+                                                ),
+                                                child: const Icon(Icons.drag_indicator_rounded, size: 16, color: Colors.grey),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 6),
+                                          Row(
+                                            children: [
+                                              PriorityChip(priority: task.priority),
+                                              const SizedBox(width: 6),
+                                              Expanded(
+                                                child: Text(
+                                                  '${task.dayPart.shortLabel} • ${task.estimatedDurationMinutes}m',
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(fontSize: 10, color: Colors.grey),
+                                                ),
+                                              ),
+                                              if (!task.isCompleted)
+                                                InkWell(
+                                                  onTap: () => onFocusTask(task),
+                                                  child: Icon(Icons.play_circle_outline_rounded, size: 17, color: primaryColor),
+                                                ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    return LongPressDraggable<TaskItem>(
+                                      data: task,
+                                      feedback: Material(
+                                        elevation: 8,
+                                        borderRadius: BorderRadius.circular(12),
+                                        child: SizedBox(width: 220, child: ticket),
+                                      ),
+                                      childWhenDragging: Opacity(opacity: 0.35, child: ticket),
+                                      child: ticket,
+                                    );
+                                  },
+                                ),
+                        ),
+                      ],
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.close, size: 16, color: Colors.grey),
-                      tooltip: 'Remove',
-                      onPressed: () => widget.onDeleteSomeday(t),
-                    ),
+                  );
+                },
+              );
+            }
+
+            if (fitDesktop) {
+              return SizedBox(
+                height: 460,
+                child: Row(
+                  children: [
+                    for (int i = 0; i < _statusLanes.length; i++) ...[
+                      Expanded(child: buildColumn(_statusLanes[i])),
+                      if (i < _statusLanes.length - 1) const SizedBox(width: 10),
+                    ],
                   ],
                 ),
+              );
+            }
+            return SizedBox(
+              height: 440,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: _statusLanes.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 12),
+                itemBuilder: (_, i) => buildColumn(_statusLanes[i], width: 244),
               ),
-            ),
-          ),
+            );
+          },
+        ),
       ],
     );
   }

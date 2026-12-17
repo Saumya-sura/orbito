@@ -23,6 +23,54 @@ typedef CloudCompositeDeleteHandler = Future<void> Function(
   String completionDate,
 );
 
+/// #B Represents an offline concurrent edit conflict detected during sync.
+class SyncConflictRecord {
+  final String id;
+  final String table; // 'tasks' or 'notes'
+  final String entityId;
+  final String title;
+  final Map<String, dynamic> localData;
+  final Map<String, dynamic> remoteData;
+  final DateTime detectedAt;
+
+  const SyncConflictRecord({
+    required this.id,
+    required this.table,
+    required this.entityId,
+    required this.title,
+    required this.localData,
+    required this.remoteData,
+    required this.detectedAt,
+  });
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'table': table,
+        'entity_id': entityId,
+        'title': title,
+        'local_data': localData,
+        'remote_data': remoteData,
+        'detected_at': detectedAt.toIso8601String(),
+      };
+
+  factory SyncConflictRecord.fromMap(Map<String, dynamic> map) {
+    return SyncConflictRecord(
+      id: map['id']?.toString() ?? '',
+      table: map['table']?.toString() ?? 'notes',
+      entityId: map['entity_id']?.toString() ?? '',
+      title: map['title']?.toString() ?? 'Untitled Item',
+      localData: map['local_data'] is Map
+          ? Map<String, dynamic>.from(map['local_data'] as Map)
+          : const {},
+      remoteData: map['remote_data'] is Map
+          ? Map<String, dynamic>.from(map['remote_data'] as Map)
+          : const {},
+      detectedAt:
+          DateTime.tryParse(map['detected_at']?.toString() ?? '') ?? DateTime.now(),
+    );
+  }
+}
+
 /// Summary of the most recent synchronization run
 class SyncSummary {
   final bool success;
@@ -90,12 +138,100 @@ class SyncManager {
     _status = _supabase.isInitialized ? SyncStatus.synced : SyncStatus.offline;
   }
 
+  static const String conflictsPrefKey = 'sync_conflicts_v1';
+
   SyncStatus get status => _status;
   int get pendingQueueCount => _storage.getSyncQueue().length;
   SyncSummary? get lastSummary => _lastSummary;
   int get lastPushedCount => _lastSummary?.pushedCount ?? 0;
   int get lastPulledCount => _lastSummary?.pulledCount ?? 0;
   bool get isRealtimeActive => _realtimeChannel != null && _subscribedUserId != null;
+
+  List<SyncConflictRecord> getPendingConflicts() {
+    final raw = _storage.getPreference(conflictsPrefKey);
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((m) => SyncConflictRecord.fromMap(Map<String, dynamic>.from(m)))
+        .where((c) => c.id.isNotEmpty)
+        .toList();
+  }
+
+  Future<void> _recordConflict(SyncConflictRecord conflict) async {
+    final list = getPendingConflicts()
+        .where((c) => !(c.table == conflict.table && c.entityId == conflict.entityId))
+        .toList()
+      ..add(conflict);
+    await _storage.setPreference(
+      conflictsPrefKey,
+      list.map((c) => c.toMap()).toList(),
+    );
+  }
+
+  Future<void> resolveConflict(
+    SyncConflictRecord conflict, {
+    required bool keepLocal,
+    bool saveBothIfNote = false,
+  }) async {
+    final userId = _userIdResolver?.call() ?? _supabase.currentUser?.id;
+    final ownerKey = (userId == null || userId.isEmpty) ? 'guest' : userId;
+
+    if (saveBothIfNote && conflict.table == 'notes') {
+      final copyId = '${conflict.entityId}_copy_${DateTime.now().millisecondsSinceEpoch}';
+      final remoteCopy = Map<String, dynamic>.from(conflict.remoteData)
+        ..['id'] = copyId
+        ..['title'] = '${conflict.title} (Cloud Copy)'
+        ..['updated_at'] = DateTime.now().toIso8601String();
+      await _storage.saveNote(conflict.entityId, conflict.localData);
+      await _storage.saveNote(copyId, remoteCopy);
+      await _storage.addToSyncQueue('note_${conflict.entityId}', {
+        'table': 'notes',
+        'action': 'upsert',
+        'owner_id': ownerKey,
+        'data': conflict.localData,
+      });
+      await _storage.addToSyncQueue('note_$copyId', {
+        'table': 'notes',
+        'action': 'upsert',
+        'owner_id': ownerKey,
+        'data': remoteCopy,
+      });
+    } else if (keepLocal) {
+      final bumped = Map<String, dynamic>.from(conflict.localData)
+        ..['updated_at'] = DateTime.now().toIso8601String();
+      if (conflict.table == 'tasks') {
+        await _storage.saveTask(conflict.entityId, bumped);
+        await _storage.addToSyncQueue('task_${conflict.entityId}', {
+          'table': 'tasks',
+          'action': 'upsert',
+          'owner_id': ownerKey,
+          'data': bumped,
+        });
+      } else {
+        await _storage.saveNote(conflict.entityId, bumped);
+        await _storage.addToSyncQueue('note_${conflict.entityId}', {
+          'table': 'notes',
+          'action': 'upsert',
+          'owner_id': ownerKey,
+          'data': bumped,
+        });
+      }
+    } else {
+      if (conflict.table == 'tasks') {
+        await _storage.saveTask(conflict.entityId, conflict.remoteData);
+      } else {
+        await _storage.saveNote(conflict.entityId, conflict.remoteData);
+      }
+    }
+
+    final remaining = getPendingConflicts()
+        .where((c) => c.id != conflict.id)
+        .map((c) => c.toMap())
+        .toList();
+    await _storage.setPreference(conflictsPrefKey, remaining);
+    notifyDataChanged(refreshWidgets: true);
+    await synchronize();
+  }
 
   bool get _hasInjectedTransport => _tableFetcher != null;
 
@@ -190,6 +326,7 @@ class SyncManager {
     listenTable('evening_shutdowns');
     listenTable('focus_sessions');
     listenTable('ai_analysis_reports');
+    listenTable('vault_files');
 
     channel.subscribe();
     _realtimeChannel = channel;
@@ -256,6 +393,9 @@ class SyncManager {
             break;
           case 'ai_analysis_reports':
             if (delId != null) await _storage.deleteAiReport(delId);
+            break;
+          case 'vault_files':
+            if (delId != null) await _storage.deleteVaultFile(delId);
             break;
         }
         notifyDataChanged(refreshWidgets: true);
@@ -338,6 +478,12 @@ class SyncManager {
             await _storage.saveAiReport(id, _normalizeRow(newRow, dateFields: const ['period_start', 'period_end']));
           }
           break;
+        case 'vault_files':
+          final id = newRow['id']?.toString();
+          if (id != null) {
+            await _storage.saveVaultFile(id, newRow);
+          }
+          break;
       }
       notifyDataChanged(refreshWidgets: true);
     } catch (e) {
@@ -359,9 +505,11 @@ class SyncManager {
         'display_name': prefs.displayName,
         'updated_at': DateTime.now().toIso8601String(),
       });
-      await _supabase.client!.from('user_preferences').upsert(
-            prefs.toRemoteUserPreferencesMap(userId),
-          );
+      await SupabaseService.upsertWithOptionalColumnFallback(
+        _supabase.client!,
+        'user_preferences',
+        prefs.toRemoteUserPreferencesMap(userId),
+      );
     } catch (e) {
       debugPrint('SyncManager: Preferences cloud push skipped: $e');
     }
@@ -400,8 +548,24 @@ class SyncManager {
         await ensureAccountIsolation(userId);
       }
 
-      // 1. Push pending outbound local mutations in dependency order (parents before FKs)
+      // 1. Snapshot offline-queued tasks/notes before flushing so true two-device conflicts are caught (#B)
       final entries = _storage.getSyncQueueEntries();
+      final offlineConcurrentLocal = <String, Map<String, dynamic>>{};
+      for (final item in entries.values) {
+        final tbl = item['table']?.toString() ?? '';
+        if ((tbl == 'tasks' || tbl == 'notes') && item['action'] == 'upsert') {
+          final data = item['data'];
+          if (data is Map) {
+            final id = data['id']?.toString() ?? '';
+            if (id.isNotEmpty) {
+              offlineConcurrentLocal['$tbl:$id'] = Map<String, dynamic>.from(data);
+            }
+          }
+        }
+      }
+      final prePushLastSynced = DateTime.tryParse(
+        _storage.getPreference('last_synced_at')?.toString() ?? '',
+      )?.toUtc();
       final orderedEntries = entries.entries.toList()
         ..sort((a, b) => _syncQueuePriority(a.value).compareTo(_syncQueuePriority(b.value)));
       for (final entry in orderedEntries) {
@@ -504,6 +668,8 @@ class SyncManager {
         deleteLocal: _storage.deleteTask,
         dateFields: const ['planned_date'],
         pendingKeys: pendingEntityKeys,
+        offlineConcurrentLocal: offlineConcurrentLocal,
+        prePushLastSynced: prePushLastSynced,
         reconcileDeletes: reconcileDeletes,
         warnings: warnings,
       );
@@ -539,6 +705,8 @@ class SyncManager {
         saveLocal: _storage.saveNote,
         deleteLocal: _storage.purgeNote,
         pendingKeys: pendingEntityKeys,
+        offlineConcurrentLocal: offlineConcurrentLocal,
+        prePushLastSynced: prePushLastSynced,
         reconcileDeletes: reconcileDeletes,
         warnings: warnings,
       );
@@ -585,6 +753,20 @@ class SyncManager {
         pendingKeys: pendingEntityKeys,
         reconcileDeletes: reconcileDeletes,
         warnings: warnings,
+      );
+
+      // Sync File Vault metadata safely (isolate missing-table notice when remote schema is older)
+      final vaultWarnings = <String>[];
+      pulled += await _pullIdTable(
+        table: 'vault_files',
+        fetch: () => fetchTable('vault_files'),
+        localAll: () => _storage.getAllVaultFiles(),
+        saveLocal: _storage.saveVaultFile,
+        deleteLocal: _storage.deleteVaultFile,
+        timestampFields: const ['updated_at', 'created_at'],
+        pendingKeys: pendingEntityKeys,
+        reconcileDeletes: reconcileDeletes,
+        warnings: vaultWarnings,
       );
 
       await _storage.setPreference('last_synced_at', DateTime.now().toIso8601String());
@@ -677,6 +859,8 @@ class SyncManager {
     List<String> dateFields = const [],
     List<String> timestampFields = const ['updated_at', 'completed_at', 'created_at'],
     required Set<String> pendingKeys,
+    Map<String, Map<String, dynamic>> offlineConcurrentLocal = const {},
+    DateTime? prePushLastSynced,
     required bool reconcileDeletes,
     required List<String> warnings,
   }) async {
@@ -700,6 +884,34 @@ class SyncManager {
 
         final normalized = _normalizeRow(raw, dateFields: dateFields);
         final local = localById[id];
+
+        // Detect concurrent offline conflict for tasks/notes (#B)
+        final concurrentPrePush = offlineConcurrentLocal['$table:$id'];
+        if (concurrentPrePush != null && prePushLastSynced != null) {
+          final remoteTs = _extractTimestamp(normalized, timestampFields);
+          final localContent = table == 'notes'
+              ? '${concurrentPrePush['title']}|${concurrentPrePush['content']}'
+              : '${concurrentPrePush['title']}|${concurrentPrePush['status']}';
+          final remoteContent = table == 'notes'
+              ? '${normalized['title']}|${normalized['content']}'
+              : '${normalized['title']}|${normalized['status']}';
+          if (remoteTs != null &&
+              remoteTs.isAfter(prePushLastSynced) &&
+              localContent != remoteContent) {
+            await _recordConflict(
+              SyncConflictRecord(
+                id: '${table}_$id',
+                table: table,
+                entityId: id,
+                title: normalized['title']?.toString() ?? 'Item',
+                localData: concurrentPrePush,
+                remoteData: normalized,
+                detectedAt: DateTime.now(),
+              ),
+            );
+          }
+        }
+
         if (shouldPreferRemote(local, normalized, timestampFields: timestampFields)) {
           final optCols = SupabaseService.optionalColumnsByTable[table];
           if (optCols != null && local != null) {

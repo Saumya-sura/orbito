@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import '../../../../core/services/app_preferences_controller.dart';
 import '../../../../core/theme/color_palette.dart';
 import '../../../../shared/models/common_enums.dart';
 import '../../../../shared/widgets/attachment_research_section.dart';
@@ -7,6 +8,7 @@ import '../../../../shared/widgets/calm_card.dart';
 import '../../../../shared/widgets/day_part_badge.dart';
 import '../../../../shared/widgets/priority_chip.dart';
 import '../../domain/models/task_item.dart';
+import 'planner_power_sheets.dart';
 
 class TaskTile extends StatefulWidget {
   final TaskItem task;
@@ -23,6 +25,7 @@ class TaskTile extends StatefulWidget {
   final VoidCallback? onEditDetails;
   final VoidCallback? onMoveUpStack;
   final VoidCallback? onScheduleReminder;
+  final bool enableDayPartDrag;
 
   const TaskTile({
     super.key,
@@ -40,6 +43,7 @@ class TaskTile extends StatefulWidget {
     this.onEditDetails,
     this.onMoveUpStack,
     this.onScheduleReminder,
+    this.enableDayPartDrag = false,
   });
 
   @override
@@ -55,11 +59,17 @@ class _TaskTileState extends State<TaskTile> {
     final isDone = task.isCompleted;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primaryColor = isDark ? CalmColors.darkPrimary : CalmColors.lightPrimary;
+    final isCompact = AppPreferencesController().isCompactDensity;
+    final staleDays = StaleBacklogHelper.staleAgeDaysForTask(task);
+    final staleBadge = StaleBacklogHelper.badgeLabelForAgeDays(staleDays);
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+    final cardContent = Padding(
+      padding: EdgeInsets.only(bottom: isCompact ? 5 : 8),
       child: CalmCard(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        padding: EdgeInsets.symmetric(
+          horizontal: isCompact ? 11 : 14,
+          vertical: isCompact ? 8 : 12,
+        ),
         child: Column(
           children: [
             Row(
@@ -91,9 +101,22 @@ class _TaskTileState extends State<TaskTile> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
+                      Text(
+                        task.title,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          decoration: isDone ? TextDecoration.lineThrough : null,
+                          color: isDone ? Colors.grey : null,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          if (task.isTopPriority) ...[
+                          if (task.isTopPriority)
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                               decoration: BoxDecoration(
@@ -102,27 +125,24 @@ class _TaskTileState extends State<TaskTile> {
                               ),
                               child: const Text('Top 3', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: CalmColors.priorityHigh)),
                             ),
-                            const SizedBox(width: 6),
-                          ],
-                          Expanded(
-                            child: Text(
-                              task.title,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                decoration: isDone ? TextDecoration.lineThrough : null,
-                                color: isDone ? Colors.grey : null,
+                          if (staleBadge != null)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: (staleDays >= 30 ? CalmColors.error : CalmColors.warning)
+                                    .withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                staleBadge,
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.bold,
+                                  color: staleDays >= 30 ? CalmColors.error : CalmColors.warning,
+                                ),
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
+                          PriorityChip(priority: task.priority),
                           Text('${task.estimatedDurationMinutes}m', style: const TextStyle(fontSize: 11, color: Colors.grey)),
                           if (task.actualDurationMinutes != null && task.actualDurationMinutes! > 0)
                             Container(
@@ -148,6 +168,32 @@ class _TaskTileState extends State<TaskTile> {
                             Text('• ${task.dueTime}', style: const TextStyle(fontSize: 11, color: Colors.grey)),
                           if (task.postponedCount > 0)
                             Text('• Moved ${task.postponedCount}x', style: const TextStyle(fontSize: 10, color: Colors.amber)),
+                          if (!isDone && widget.onFocusTask != null)
+                            Tooltip(
+                              message: 'Start ${task.effectivePomodoroMinutes}m Pomodoro',
+                              child: InkWell(
+                                onTap: widget.onFocusTask,
+                                borderRadius: BorderRadius.circular(8),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: primaryColor.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.timer_outlined, size: 12, color: primaryColor),
+                                      const SizedBox(width: 2),
+                                      Text(
+                                        '${task.effectivePomodoroMinutes}m',
+                                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: primaryColor),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                       if (task.urlLink != null ||
@@ -165,38 +211,36 @@ class _TaskTileState extends State<TaskTile> {
                   ),
                 ),
 
-                // 1-Tap Optional Pomodoro Timer Launcher for Pending Tasks
-                if (!isDone && widget.onFocusTask != null) ...[
-                  Tooltip(
-                    message: 'Start ${task.effectivePomodoroMinutes}m Pomodoro',
-                    child: InkWell(
-                      onTap: widget.onFocusTask,
-                      borderRadius: BorderRadius.circular(8),
+                if (widget.enableDayPartDrag && widget.onAssignDayPart != null)
+                  Draggable<TaskItem>(
+                    data: task,
+                    feedback: Material(
+                      elevation: 6,
+                      borderRadius: BorderRadius.circular(12),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                        margin: const EdgeInsets.only(right: 4),
+                        width: 240,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                         decoration: BoxDecoration(
-                          color: primaryColor.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(8),
+                          color: isDark ? CalmColors.darkSurface : CalmColors.lightSurface,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: primaryColor, width: 1.5),
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.timer_outlined, size: 13, color: primaryColor),
-                            const SizedBox(width: 2),
-                            Text(
-                              '${task.effectivePomodoroMinutes}m',
-                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: primaryColor),
-                            ),
-                          ],
+                        child: Text(
+                          task.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                         ),
                       ),
                     ),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+                      child: Tooltip(
+                        message: 'Drag to Morning / Afternoon / Evening / Night / Anytime',
+                        child: Icon(Icons.drag_indicator_rounded, size: 17, color: Colors.grey),
+                      ),
+                    ),
                   ),
-                ],
-
-                // Priority Chip
-                PriorityChip(priority: task.priority),
 
                 // Menu
                 PopupMenuButton<String>(
@@ -302,6 +346,44 @@ class _TaskTileState extends State<TaskTile> {
           ],
         ),
       ),
+    );
+
+    if (!widget.enableDayPartDrag || widget.onAssignDayPart == null) {
+      return cardContent;
+    }
+
+    return LongPressDraggable<TaskItem>(
+      data: task,
+      feedback: Material(
+        elevation: 8,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          width: 260,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: isDark ? CalmColors.darkSurface : CalmColors.lightSurface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: primaryColor, width: 1.5),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(task.dayPart.icon, size: 15, color: primaryColor),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  task.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      childWhenDragging: Opacity(opacity: 0.4, child: cardContent),
+      child: cardContent,
     );
   }
 }

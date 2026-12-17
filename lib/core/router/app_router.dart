@@ -49,7 +49,26 @@ final GoRouter appRouter = GoRouter(
           path: '/',
           builder: (context, state) {
             final action = state.uri.queryParameters['action'];
-            return DashboardScreen(initialAction: action);
+            final clipUrl = state.uri.queryParameters['url'];
+            final clipTitle = state.uri.queryParameters['title'];
+            return DashboardScreen(
+              initialAction: action,
+              initialUrl: clipUrl,
+              initialTitle: clipTitle,
+            );
+          },
+        ),
+        GoRoute(
+          path: '/share',
+          builder: (context, state) {
+            final url = state.uri.queryParameters['url'] ??
+                state.uri.queryParameters['text'];
+            final title = state.uri.queryParameters['title'];
+            return DashboardScreen(
+              initialAction: 'capture',
+              initialUrl: url,
+              initialTitle: title,
+            );
           },
         ),
         GoRoute(
@@ -81,13 +100,17 @@ final GoRouter appRouter = GoRouter(
         ),
         GoRoute(
           path: '/notes',
-          builder: (context, state) => const KnowledgeBaseScreen(),
+          builder: (context, state) {
+            final tab = state.uri.queryParameters['tab'];
+            return KnowledgeBaseScreen(initialTab: tab);
+          },
         ),
         GoRoute(
           path: '/insights',
           builder: (context, state) {
             final action = state.uri.queryParameters['action'];
-            return InsightsScreen(initialAction: action);
+            final tab = state.uri.queryParameters['tab'];
+            return InsightsScreen(initialAction: action, initialTab: tab);
           },
         ),
         GoRoute(

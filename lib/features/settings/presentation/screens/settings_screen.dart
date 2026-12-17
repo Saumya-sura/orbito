@@ -1,20 +1,25 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/di/service_locator.dart';
 import '../../../../core/services/app_preferences_controller.dart';
+import '../../../../core/services/backup_service.dart';
 import '../../../../core/services/home_widget_service.dart';
 import '../../../../core/services/os_reminder_service.dart';
+import '../../../../core/services/web_focus_bridge.dart';
 import '../../../../core/storage/local_storage_service.dart';
 import '../../../../core/network/supabase_service.dart';
 import '../../../../core/sync/sync_manager.dart';
 import '../../../../core/theme/color_palette.dart';
+import '../../../../features/vault/data/services/vault_platform_service.dart';
 import '../../../../shared/widgets/calm_card.dart';
 import '../../../../shared/widgets/orbito_ambient_canvas.dart';
 import '../widgets/android_widget_preview.dart';
 import '../widgets/cloud_auth_dialog.dart';
 import '../widgets/onboarding_dialog.dart';
+import '../widgets/sync_conflict_diff_sheet.dart';
 import '../widgets/sync_queue_inspector_sheet.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -579,6 +584,37 @@ class _SettingsScreenState extends State<SettingsScreen>
                         );
                       },
                     ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'CARD DENSITY (#66 COMPACT VS. COZY)',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.9,
+                        color: spec.palette.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('Cozy Cards (Default)', style: TextStyle(fontSize: 11.5)),
+                          selected: !prefs.isCompactDensity,
+                          onSelected: (sel) {
+                            if (sel) prefs.setUiDensity('cozy');
+                          },
+                        ),
+                        ChoiceChip(
+                          label: const Text('Compact Density (More per screen)', style: TextStyle(fontSize: 11.5)),
+                          selected: prefs.isCompactDensity,
+                          onSelected: (sel) {
+                            if (sel) prefs.setUiDensity('compact');
+                          },
+                        ),
+                      ],
+                    ),
                   ],
                 );
               },
@@ -1061,7 +1097,238 @@ class _SettingsScreenState extends State<SettingsScreen>
                     ),
                   ],
                 ),
+                if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    'PIN LAUNCHER APP SHORTCUTS (#25)',
+                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.8, color: Colors.grey),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final sc in const [
+                        (id: 'pin_focus_25', label: 'Focus 25m', uri: 'orbito://action/focus'),
+                        (id: 'pin_capture', label: 'Quick Capture', uri: 'orbito://action/capture'),
+                        (id: 'pin_habits', label: 'Morning Habits', uri: 'orbito://habits'),
+                        (id: 'pin_progress', label: 'Progress Hub', uri: 'orbito://insights?tab=progress'),
+                      ])
+                        ActionChip(
+                          avatar: Icon(Icons.shortcut_rounded, size: 14, color: primaryColor),
+                          label: Text('Pin ${sc.label}', style: const TextStyle(fontSize: 11)),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final ok = await HomeWidgetService.requestPinLauncherShortcut(
+                              shortcutId: sc.id,
+                              label: sc.label,
+                              routeUri: sc.uri,
+                            );
+                            if (mounted) {
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(ok
+                                      ? 'Launcher prompt opened to pin "${sc.label}"!'
+                                      : 'Shortcut pinning unsupported on this launcher — long-press the Orbito app icon instead.'),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                    ],
+                  ),
+                ],
               ],
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          // #21 Vacation Shield + #53 Web Push + #B Conflict Diff + #6 Offline Backup + #A Bookmarklet
+          CalmCard(
+            padding: const EdgeInsets.all(18),
+            child: AnimatedBuilder(
+              animation: AppPreferencesController(),
+              builder: (context, _) {
+                final prefs = AppPreferencesController();
+                final pendingConflicts = _syncManager.getPendingConflicts();
+                final notifPerm = kIsWeb ? WebFocusBridge.getNotificationPermissionState() : 'native';
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.shield_moon_outlined, color: primaryColor, size: 20),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Power Controls, Backup & Web Clipping',
+                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Material(
+                      color: Colors.transparent,
+                      child: SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: const Text('Pause / Vacation Streak Shield (#21)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                        subtitle: Text(
+                          prefs.vacationModeEnabled && prefs.vacationStartDate != null
+                              ? '${prefs.vacationStartDate} → ${prefs.vacationEndDate ?? ''} (Habit streaks protected)'
+                              : 'Pause habits cleanly during travel, exams, or sick days',
+                          style: const TextStyle(fontSize: 11.5, color: Colors.grey),
+                        ),
+                        value: prefs.vacationModeEnabled,
+                        activeThumbColor: primaryColor,
+                        onChanged: (val) async {
+                          if (!val) {
+                            await prefs.setVacationMode(enabled: false);
+                            return;
+                          }
+                          final range = await showDateRangePicker(
+                            context: context,
+                            firstDate: DateTime.now().subtract(const Duration(days: 7)),
+                            lastDate: DateTime.now().add(const Duration(days: 365)),
+                            initialDateRange: DateTimeRange(
+                              start: DateTime.now(),
+                              end: DateTime.now().add(const Duration(days: 3)),
+                            ),
+                          );
+                          if (range != null) {
+                            final fmt = DateFormat('yyyy-MM-dd');
+                            await prefs.setVacationMode(
+                              enabled: true,
+                              startDate: fmt.format(range.start),
+                              endDate: fmt.format(range.end),
+                            );
+                          }
+                        },
+                      ),
+                    ),
+                    if (kIsWeb) ...[
+                      const Divider(),
+                      Material(
+                        color: Colors.transparent,
+                        child: SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          title: const Text('Browser Push Alerts in Background (#53)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                          subtitle: Text(
+                            'Permission: $notifPerm • Pops OS toast when Pomodoro finishes in background tab',
+                            style: const TextStyle(fontSize: 11.5, color: Colors.grey),
+                          ),
+                          value: prefs.webPushEnabled,
+                          activeThumbColor: primaryColor,
+                          onChanged: (v) async {
+                            if (v) {
+                              await WebFocusBridge.requestNotificationPermission();
+                            }
+                            await prefs.setWebPushEnabled(v);
+                          },
+                        ),
+                      ),
+                    ],
+                    const Divider(),
+                    Material(
+                      color: Colors.transparent,
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        leading: Icon(Icons.compare_arrows_rounded, color: pendingConflicts.isNotEmpty ? CalmColors.warning : primaryColor),
+                        title: Text('Offline Conflict Diff Resolver (${pendingConflicts.length} pending)'),
+                        subtitle: const Text('Side-by-side resolver when a Note or Task is edited offline on 2 devices'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => SyncConflictDiffSheet.show(context),
+                      ),
+                    ),
+                    const Divider(),
+                    const Text(
+                      'OFFLINE JSON + MARKDOWN BACKUP (#6)',
+                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.8, color: Colors.grey),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final ok = await BackupService.exportFullJsonFile();
+                            if (mounted) {
+                              messenger.showSnackBar(
+                                SnackBar(content: Text(ok ? 'Exported full JSON backup!' : 'Backup export cancelled.')),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.download_outlined, size: 15),
+                          label: const Text('Export JSON', style: TextStyle(fontSize: 11.5)),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final ok = await BackupService.exportMarkdownArchiveFile();
+                            if (mounted) {
+                              messenger.showSnackBar(
+                                SnackBar(content: Text(ok ? 'Exported Markdown Second Brain notes!' : 'Markdown export cancelled.')),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.description_outlined, size: 15),
+                          label: const Text('Export .MD Notes', style: TextStyle(fontSize: 11.5)),
+                        ),
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(backgroundColor: primaryColor, foregroundColor: Colors.white),
+                          onPressed: () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final picked = await pickPlatformDocument();
+                            if (picked == null) return;
+                            final res = await BackupService.restoreFromJsonBytes(picked.bytes, _storage);
+                            if (mounted) {
+                              messenger.showSnackBar(SnackBar(content: Text(res.message)));
+                            }
+                          },
+                          icon: const Icon(Icons.restore_rounded, size: 15),
+                          label: const Text('Restore Backup', style: TextStyle(fontSize: 11.5)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'DESKTOP BROWSER URL CLIP BOOKMARKLET (#A)',
+                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.8, color: Colors.grey),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Copy this JavaScript bookmarklet into your Chrome/Edge bookmarks bar to clip any webpage into Orbito in 1 click:',
+                      style: TextStyle(fontSize: 11.5, color: Colors.grey),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        const baseOrigin = 'https://saumyasrivastava.github.io/orbito/';
+                        final currentBase = kIsWeb
+                            ? '${Uri.base.origin}${Uri.base.path.isEmpty ? '/' : Uri.base.path}'
+                            : baseOrigin;
+                        final bookmarklet =
+                            "javascript:(function(){var u=encodeURIComponent(location.href),t=encodeURIComponent(document.title);window.open('$currentBase#/?action=capture&url='+u+'&title='+t,'_blank');})();";
+                        await Clipboard.setData(ClipboardData(text: bookmarklet));
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Copied Browser URL Clip Bookmarklet! Paste into a new Chrome/Edge bookmark URL.')),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.bookmark_add_outlined, size: 15),
+                      label: const Text('Copy 1-Click Bookmarklet', style: TextStyle(fontSize: 11.5)),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
           const SizedBox(height: 20),
@@ -1166,9 +1433,9 @@ class _SettingsScreenState extends State<SettingsScreen>
                       color: Colors.amber.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Text(
-                      '1-tap pinning works on Android devices (Android 8.0+). On Web/Desktop you can preview the 10 available widgets below.',
-                      style: TextStyle(fontSize: 11),
+                    child: Text(
+                      '1-tap pinning works on Android devices (Android 8.0+). On Web/Desktop you can preview all ${HomeWidgetService.androidWidgetCatalog.length} available widgets below.',
+                      style: const TextStyle(fontSize: 11),
                     ),
                   ),
                 ),

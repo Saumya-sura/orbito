@@ -1,25 +1,39 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import '../../../../core/services/app_preferences_controller.dart';
 import '../../../../core/theme/color_palette.dart';
 import '../../../../shared/models/common_enums.dart';
 import '../../../../shared/widgets/calm_card.dart';
 import '../../../../shared/widgets/priority_chip.dart';
 import '../../domain/models/goal.dart';
+import '../../domain/services/goal_progress_linker.dart';
 
 class GoalCard extends StatefulWidget {
   final Goal goal;
+  final GoalExecutionSummary? executionSummary;
   final Function(String milestoneId) onToggleMilestone;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final VoidCallback? onAddMilestone;
+  final ValueChanged<String>? onToggleLinkedHabit;
+  final ValueChanged<double>? onIncrementNumeric;
+  final ValueChanged<int>? onSetManualProgress;
+  final VoidCallback? onToggleCheckInToday;
+  final VoidCallback? onAddLinkedTask;
 
   const GoalCard({
     super.key,
     required this.goal,
+    this.executionSummary,
     required this.onToggleMilestone,
     required this.onEdit,
     required this.onDelete,
     this.onAddMilestone,
+    this.onToggleLinkedHabit,
+    this.onIncrementNumeric,
+    this.onSetManualProgress,
+    this.onToggleCheckInToday,
+    this.onAddLinkedTask,
   });
 
   @override
@@ -28,6 +42,7 @@ class GoalCard extends StatefulWidget {
 
 class _GoalCardState extends State<GoalCard> {
   bool _expanded = false;
+  double? _draggingSliderPct;
 
   String _countdownLabel(GoalForecastInfo info) {
     if (info.progress >= 100 || widget.goal.status == GoalStatus.completed) {
@@ -38,12 +53,18 @@ class _GoalCardState extends State<GoalCard> {
     return '+${-info.daysRemaining}d late';
   }
 
+  String _formatNum(double v) =>
+      v == v.roundToDouble() ? v.round().toString() : v.toStringAsFixed(1);
+
   @override
   Widget build(BuildContext context) {
     final goal = widget.goal;
-    final progress = goal.calculateEffectiveProgress().clamp(0, 100);
-    final forecast = goal.computePaceForecast();
+    final summary = widget.executionSummary ??
+        GoalProgressLinker.computeExecutionSummaryFromStorage(goal);
+    final progress = summary.effectiveProgressPercent.clamp(0, 100);
+    final forecast = summary.paceForecast;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isCompact = AppPreferencesController().isCompactDensity;
     final primaryColor = isDark ? CalmColors.darkPrimary : CalmColors.lightPrimary;
     final mutedText = isDark ? CalmColors.darkTextMuted : CalmColors.lightTextMuted;
     final insetColor = isDark ? CalmColors.darkSurfaceInset : CalmColors.lightSurfaceInset;
@@ -74,10 +95,15 @@ class _GoalCardState extends State<GoalCard> {
     }
 
     final completedCount = goal.milestones.where((m) => m.isCompleted).length;
-    final countdownText = _countdownLabel((progress: progress, daysRemaining: forecast.daysRemaining));
+    final countdownText =
+        _countdownLabel((progress: progress, daysRemaining: forecast.daysRemaining));
+    final hasAnyExecution = summary.linkedHabits.isNotEmpty ||
+        summary.linkedTasks.isNotEmpty ||
+        summary.focusMinutesInvested > 0 ||
+        goal.checkInDates.isNotEmpty;
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+      padding: EdgeInsets.only(bottom: isCompact ? 8 : 12),
       child: CalmCard(
         padding: EdgeInsets.zero,
         borderColor: progress >= 100 ? CalmColors.success.withValues(alpha: 0.45) : null,
@@ -95,11 +121,16 @@ class _GoalCardState extends State<GoalCard> {
               ),
               Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
+                  padding: EdgeInsets.fromLTRB(
+                    14,
+                    isCompact ? 10 : 14,
+                    10,
+                    isCompact ? 10 : 14,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Header Row: Metadata + Title on left, Progress Gauge Ring + Menu on right
+                      // Header Row
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -113,7 +144,10 @@ class _GoalCardState extends State<GoalCard> {
                                   crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
                                     Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 2,
+                                      ),
                                       decoration: BoxDecoration(
                                         color: insetColor,
                                         borderRadius: BorderRadius.circular(6),
@@ -130,7 +164,10 @@ class _GoalCardState extends State<GoalCard> {
                                     PriorityChip(priority: goal.priority),
                                     if (goal.timeframe == GoalTimeframe.custom)
                                       Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
                                         decoration: BoxDecoration(
                                           color: primaryColor.withValues(alpha: 0.12),
                                           borderRadius: BorderRadius.circular(6),
@@ -145,7 +182,10 @@ class _GoalCardState extends State<GoalCard> {
                                         ),
                                       ),
                                     Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
                                       decoration: BoxDecoration(
                                         color: paceColor.withValues(alpha: 0.12),
                                         borderRadius: BorderRadius.circular(6),
@@ -164,17 +204,22 @@ class _GoalCardState extends State<GoalCard> {
                                 const SizedBox(height: 8),
                                 Text(
                                   goal.title,
-                                  style: const TextStyle(
-                                    fontSize: 15.5,
+                                  style: TextStyle(
+                                    fontSize: isCompact ? 14.5 : 15.5,
                                     fontWeight: FontWeight.bold,
                                     height: 1.25,
                                   ),
                                 ),
-                                if (goal.description != null && goal.description!.isNotEmpty) ...[
+                                if (goal.description != null &&
+                                    goal.description!.isNotEmpty) ...[
                                   const SizedBox(height: 3),
                                   Text(
                                     goal.description!,
-                                    style: TextStyle(fontSize: 12, color: mutedText, height: 1.35),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: mutedText,
+                                      height: 1.35,
+                                    ),
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -184,67 +229,70 @@ class _GoalCardState extends State<GoalCard> {
                           ),
                           const SizedBox(width: 8),
                           // Circular Completion Gauge + Menu
-                          Column(
+                          Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  SizedBox(
-                                    width: 44,
-                                    height: 44,
-                                    child: Stack(
-                                      alignment: Alignment.center,
-                                      children: [
-                                        CircularProgressIndicator(
-                                          value: progress / 100,
-                                          strokeWidth: 4,
-                                          backgroundColor: insetColor,
-                                          valueColor: AlwaysStoppedAnimation<Color>(paceColor),
-                                        ),
-                                        Text(
-                                          '$progress%',
-                                          style: TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w800,
-                                            color: paceColor,
-                                          ),
-                                        ),
-                                      ],
+                              SizedBox(
+                                width: 44,
+                                height: 44,
+                                child: Stack(
+                                  alignment: Alignment.center,
+                                  children: [
+                                    CircularProgressIndicator(
+                                      value: progress / 100,
+                                      strokeWidth: 4,
+                                      backgroundColor: insetColor,
+                                      valueColor: AlwaysStoppedAnimation<Color>(paceColor),
                                     ),
-                                  ),
-                                  SizedBox(
-                                    width: 26,
-                                    height: 32,
-                                    child: PopupMenuButton<String>(
-                                      padding: EdgeInsets.zero,
-                                      icon: Icon(Icons.more_vert, size: 17, color: mutedText),
-                                      onSelected: (val) {
-                                        if (val == 'edit') widget.onEdit();
-                                        if (val == 'delete') widget.onDelete();
-                                      },
-                                      itemBuilder: (ctx) => const [
-                                        PopupMenuItem(
-                                          value: 'edit',
-                                          child: Text('Edit Goal', style: TextStyle(fontSize: 12)),
-                                        ),
-                                        PopupMenuItem(
-                                          value: 'delete',
-                                          child: Text(
-                                            'Delete Goal',
-                                            style: TextStyle(fontSize: 12, color: Colors.red),
-                                          ),
-                                        ),
-                                      ],
+                                    Text(
+                                      '$progress%',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: paceColor,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
+                              ),
+                              SizedBox(
+                                width: 26,
+                                height: 32,
+                                child: PopupMenuButton<String>(
+                                  padding: EdgeInsets.zero,
+                                  icon: Icon(Icons.more_vert, size: 17, color: mutedText),
+                                  onSelected: (val) {
+                                    if (val == 'edit') widget.onEdit();
+                                    if (val == 'done' && widget.onSetManualProgress != null) {
+                                      widget.onSetManualProgress!(100);
+                                    }
+                                    if (val == 'delete') widget.onDelete();
+                                  },
+                                  itemBuilder: (ctx) => [
+                                    const PopupMenuItem(
+                                      value: 'edit',
+                                      child: Text('Edit / Link Habits', style: TextStyle(fontSize: 12)),
+                                    ),
+                                    if (progress < 100 && widget.onSetManualProgress != null)
+                                      const PopupMenuItem(
+                                        value: 'done',
+                                        child: Text('Mark 100% Achieved', style: TextStyle(fontSize: 12)),
+                                      ),
+                                    const PopupMenuItem(
+                                      value: 'delete',
+                                      child: Text(
+                                        'Delete Goal',
+                                        style: TextStyle(fontSize: 12, color: Colors.red),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ],
                           ),
                         ],
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
 
                       // Pace Badge + Milestone Step Dots
                       Row(
@@ -302,7 +350,7 @@ class _GoalCardState extends State<GoalCard> {
                       ),
                       const SizedBox(height: 6),
 
-                      // Gradient / Color-Coded Progress Bar
+                      // Progress Bar
                       ClipRRect(
                         borderRadius: BorderRadius.circular(5),
                         child: LinearProgressIndicator(
@@ -312,10 +360,17 @@ class _GoalCardState extends State<GoalCard> {
                           valueColor: AlwaysStoppedAnimation<Color>(paceColor),
                         ),
                       ),
-                      // Pace Trajectory Sparkline (Target vs Actual progress over span)
+
+                      // #37 Goal Progress Attribution Breakdown Bar
+                      if (summary.attribution.hasActivity) ...[
+                        const SizedBox(height: 8),
+                        _AttributionBar(attribution: summary.attribution),
+                      ],
+
+                      // Pace Trajectory Sparkline
                       const SizedBox(height: 8),
                       SizedBox(
-                        height: 22,
+                        height: 20,
                         width: double.infinity,
                         child: CustomPaint(
                           painter: _GoalTrajectorySparklinePainter(
@@ -326,13 +381,258 @@ class _GoalCardState extends State<GoalCard> {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 4),
                       Text(
                         forecast.detailLabel,
                         style: TextStyle(fontSize: 11, color: mutedText),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
+
+                      // Live Execution Proof Pills (Habits / Tasks / Focus Hours / Check-ins)
+                      if (hasAnyExecution) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 5,
+                          children: [
+                            if (summary.linkedHabits.isNotEmpty)
+                              _ProofChip(
+                                icon: Icons.repeat_rounded,
+                                label:
+                                    'Habits ${summary.totalHabitHits}/${summary.totalHabitScheduledElapsed}d',
+                                color: const Color(0xFF34D399),
+                              ),
+                            if (summary.linkedTasks.isNotEmpty)
+                              _ProofChip(
+                                icon: Icons.task_alt_rounded,
+                                label:
+                                    'Tasks ${summary.completedTasksCount}/${summary.linkedTasks.length}',
+                                color: const Color(0xFF38BDF8),
+                              ),
+                            if (summary.focusMinutesInvested > 0)
+                              _ProofChip(
+                                icon: Icons.center_focus_strong_outlined,
+                                label: 'Focus ${summary.formattedFocusDuration}',
+                                color: const Color(0xFFC084FC),
+                              ),
+                            if (goal.checkInDates.isNotEmpty)
+                              _ProofChip(
+                                icon: Icons.verified_outlined,
+                                label: '${goal.checkInDates.length} check-ins',
+                                color: primaryColor,
+                              ),
+                          ],
+                        ),
+                      ],
+
+                      // Linked Habits Interactive Quick-Toggle Chips
+                      if (summary.linkedHabits.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: summary.linkedHabits.map((hs) {
+                            return InkWell(
+                              borderRadius: BorderRadius.circular(9),
+                              onTap: widget.onToggleLinkedHabit != null
+                                  ? () => widget.onToggleLinkedHabit!(hs.habit.id)
+                                  : null,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: hs.isDoneToday
+                                      ? const Color(0xFF34D399).withValues(alpha: 0.16)
+                                      : insetColor,
+                                  borderRadius: BorderRadius.circular(9),
+                                  border: Border.all(
+                                    color: hs.isDoneToday
+                                        ? const Color(0xFF34D399)
+                                        : Colors.grey.withValues(alpha: 0.25),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      hs.isDoneToday
+                                          ? Icons.check_circle_rounded
+                                          : Icons.radio_button_unchecked,
+                                      size: 14,
+                                      color: hs.isDoneToday
+                                          ? const Color(0xFF16A34A)
+                                          : mutedText,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Flexible(
+                                      child: Text(
+                                        '${hs.habit.title} • ${hs.completedDaysInWindow}/${hs.scheduledDaysElapsed}d (${hs.currentStreak}🔥)',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: hs.isDoneToday ? const Color(0xFF16A34A) : null,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+
+                      // Numeric Counter Controls (-1 / +1)
+                      if (goal.hasNumericTarget && widget.onIncrementNumeric != null) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                          decoration: BoxDecoration(
+                            color: insetColor,
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '${_formatNum(goal.currentValue)} / ${_formatNum(goal.targetValue!)} ${goal.targetUnit}'.trim(),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                onPressed: goal.currentValue <= 0
+                                    ? null
+                                    : () => widget.onIncrementNumeric!(-1),
+                                icon: const Icon(Icons.remove_circle_outline, size: 20),
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                              ),
+                              IconButton(
+                                onPressed: () => widget.onIncrementNumeric!(1),
+                                icon: Icon(Icons.add_circle_rounded, size: 22, color: paceColor),
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ] else if (summary.isStandaloneUnlinked &&
+                          goal.status != GoalStatus.completed) ...[
+                        // Direct Progress Slider + Daily Check-In + Link Nudge for Unlinked Goals
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                          decoration: BoxDecoration(
+                            color: insetColor,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: primaryColor.withValues(alpha: 0.16),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(Icons.touch_app_outlined, size: 14, color: primaryColor),
+                                  const SizedBox(width: 5),
+                                  const Expanded(
+                                    child: Text(
+                                      'No linked habit or milestones yet — track directly:',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${(_draggingSliderPct ?? progress.toDouble()).round()}%',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      color: primaryColor,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (widget.onSetManualProgress != null)
+                                SliderTheme(
+                                  data: SliderTheme.of(context).copyWith(
+                                    trackHeight: 4,
+                                    thumbShape: const RoundSliderThumbShape(
+                                      enabledThumbRadius: 7,
+                                    ),
+                                    overlayShape: const RoundSliderOverlayShape(
+                                      overlayRadius: 14,
+                                    ),
+                                  ),
+                                  child: Slider(
+                                    value: (_draggingSliderPct ?? progress.toDouble()).clamp(0, 100),
+                                    min: 0,
+                                    max: 100,
+                                    divisions: 20,
+                                    activeColor: paceColor,
+                                    onChanged: (v) => setState(() => _draggingSliderPct = v),
+                                    onChangeEnd: (v) {
+                                      setState(() => _draggingSliderPct = null);
+                                      widget.onSetManualProgress!(v.round());
+                                    },
+                                  ),
+                                ),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  if (widget.onToggleCheckInToday != null)
+                                    ActionChip(
+                                      avatar: Icon(
+                                        summary.isCheckedInToday
+                                            ? Icons.check_circle_rounded
+                                            : Icons.bolt_rounded,
+                                        size: 14,
+                                        color: summary.isCheckedInToday
+                                            ? const Color(0xFF16A34A)
+                                            : primaryColor,
+                                      ),
+                                      label: Text(
+                                        summary.isCheckedInToday
+                                            ? 'Checked in today'
+                                            : 'Worked on today (+10%)',
+                                        style: const TextStyle(fontSize: 10.5),
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: widget.onToggleCheckInToday,
+                                    ),
+                                  ActionChip(
+                                    avatar: const Icon(Icons.link_rounded, size: 14),
+                                    label: const Text('Link Habit', style: TextStyle(fontSize: 10.5)),
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: widget.onEdit,
+                                  ),
+                                  if (widget.onAddLinkedTask != null)
+                                    ActionChip(
+                                      avatar: const Icon(Icons.add_task_rounded, size: 14),
+                                      label: const Text('+ Task', style: TextStyle(fontSize: 10.5)),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: widget.onAddLinkedTask,
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
 
                       // Expandable Milestones Drawer + Inline Quick Add
                       if (goal.milestones.isNotEmpty || widget.onAddMilestone != null) ...[
@@ -460,6 +760,104 @@ class _GoalCardState extends State<GoalCard> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _AttributionBar extends StatelessWidget {
+  final GoalAttributionBreakdown attribution;
+
+  const _AttributionBar({required this.attribution});
+
+  @override
+  Widget build(BuildContext context) {
+    final segments = <({String label, int pct, Color color})>[
+      if (attribution.tasksPercent > 0)
+        (label: 'Tasks', pct: attribution.tasksPercent, color: const Color(0xFF38BDF8)),
+      if (attribution.habitsPercent > 0)
+        (label: 'Habits', pct: attribution.habitsPercent, color: const Color(0xFF34D399)),
+      if (attribution.focusPercent > 0)
+        (label: 'Focus', pct: attribution.focusPercent, color: const Color(0xFFC084FC)),
+      if (attribution.directPercent > 0)
+        (label: 'Direct', pct: attribution.directPercent, color: const Color(0xFFFBBF24)),
+    ];
+    if (segments.isEmpty) return const SizedBox.shrink();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: SizedBox(
+            height: 5,
+            child: Row(
+              children: segments
+                  .map(
+                    (s) => Expanded(
+                      flex: s.pct.clamp(1, 100),
+                      child: Container(color: s.color),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 8,
+          runSpacing: 2,
+          children: segments
+              .map(
+                (s) => Text(
+                  '${s.label} ${s.pct}%',
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w700,
+                    color: s.color,
+                  ),
+                ),
+              )
+              .toList(),
+        ),
+      ],
+    );
+  }
+}
+
+class _ProofChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+
+  const _ProofChip({
+    required this.icon,
+    required this.label,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 11.5, color: color),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
+        ],
       ),
     );
   }

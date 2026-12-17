@@ -160,6 +160,8 @@ class FocusSessionController extends ChangeNotifier {
   FocusTimerSnapshot _snapshot = const FocusTimerSnapshot();
   FocusTimerSnapshot get snapshot => _snapshot;
 
+  static final String localDeviceId = const Uuid().v4();
+
   Timer? _tickTimer;
   DateTime? _phaseStartedAt;
   DateTime? _phaseTargetEndAt;
@@ -195,6 +197,13 @@ class FocusSessionController extends ChangeNotifier {
   void _syncBrowserTabTitle() {
     if (!kIsWeb) return;
     WebFocusBridge.setTabTitle(formatBrowserTabTitle(_snapshot));
+    if (_snapshot.hasActiveSession) {
+      WebFocusBridge.updateFaviconOrbit(
+        progress: _snapshot.progress,
+        isFocusing: true,
+        isPaused: !_snapshot.isRunning,
+      );
+    }
   }
 
   /// Launches a structured Pomodoro session (e.g., 25/5 or 50/10 across N rounds)
@@ -212,10 +221,7 @@ class FocusSessionController extends ChangeNotifier {
     if (enableAudioLoop) {
       FocusAlarmService().warmUpAudio();
     }
-    if (kIsWeb) {
-      WebFocusBridge.requestNotificationPermission();
-    }
-    if (kIsWeb) {
+    if (kIsWeb && AppPreferencesController().webPushEnabled) {
       WebFocusBridge.requestNotificationPermission();
     }
 
@@ -785,10 +791,11 @@ class FocusSessionController extends ChangeNotifier {
     notifyListeners();
 
     if (triggerAlarm) {
-      if (kIsWeb) {
+      if (kIsWeb && AppPreferencesController().webPushEnabled) {
         WebFocusBridge.showNotification(
           title: 'Focus Complete • ${eval.primaryTag.name}',
           body: 'Earned +${eval.xpEarned} XP on "${session.taskTitle}".',
+          tag: 'orbito_focus_${session.id}',
         );
       }
       await FocusAlarmService().triggerPersistentCompletionAlarm(
@@ -868,7 +875,7 @@ class FocusSessionController extends ChangeNotifier {
     if (!sl.isRegistered<LocalStorageService>()) return;
     if (!_snapshot.hasActiveSession) return;
 
-    await sl<LocalStorageService>().setPreference('focus_active_timer', {
+    final payload = {
       'hasActiveSession': _snapshot.hasActiveSession,
       'isRunning': _snapshot.isRunning,
       'isBreakPhase': _snapshot.isBreakPhase,
@@ -889,7 +896,13 @@ class FocusSessionController extends ChangeNotifier {
       'phaseStartedAtMs': _phaseStartedAt?.millisecondsSinceEpoch,
       'phaseTargetEndAtMs': _phaseTargetEndAt?.millisecondsSinceEpoch,
       'pausedAtMs': _pausedAt?.millisecondsSinceEpoch,
-    });
+      'deviceId': localDeviceId,
+      'sourcePlatform': kIsWeb ? 'Web' : defaultTargetPlatform.name,
+      'updatedAtIso': DateTime.now().toIso8601String(),
+    };
+
+    await sl<LocalStorageService>().setPreference('focus_active_timer', payload);
+    AppPreferencesController().setActiveFocusHandoff(payload);
 
     if (_snapshot.isRunning && _phaseTargetEndAt != null) {
       await OsReminderService.scheduleFocusEndReminder(
@@ -953,10 +966,85 @@ class FocusSessionController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// #39 Checks whether another device has an active Focus timer awaiting handoff.
+  Map<String, dynamic>? get pendingRemoteHandoff {
+    final handoff = AppPreferencesController().activeFocusHandoff;
+    if (handoff == null || handoff['hasActiveSession'] != true) return null;
+    if (handoff['deviceId']?.toString() == localDeviceId) return null;
+    if (_snapshot.hasActiveSession) return null;
+    final updatedAt = DateTime.tryParse(handoff['updatedAtIso']?.toString() ?? '');
+    if (updatedAt != null && DateTime.now().difference(updatedAt).inHours >= 8) {
+      return null;
+    }
+    return handoff;
+  }
+
+  /// #39 Adopts a running/paused timer from another synced device right where it left off.
+  Future<bool> adoptRemoteHandoff(Map<String, dynamic> data) async {
+    try {
+      _cancelTimer();
+      final isRunning = data['isRunning'] == true;
+      final isBreak = data['isBreakPhase'] == true;
+      final mode = FocusMode.fromString(data['mode']?.toString());
+      final subMode = FocusSubMode.fromString(data['subMode']?.toString());
+      final plannedSecs = (data['totalPlannedSeconds'] as num?)?.toInt() ?? 1500;
+      final displaySecs = (data['displaySeconds'] as num?)?.toInt() ?? plannedSecs;
+
+      _accumulatedFocusSeconds =
+          (data['accumulatedFocusSeconds'] as num?)?.toInt() ?? 0;
+      _enableAudioOnFinish = data['enableAudioOnFinish'] != false;
+      _sessionStartedAt = _dtFromMs(data['sessionStartedAtMs']);
+      _phaseStartedAt = _dtFromMs(data['phaseStartedAtMs']);
+      _phaseTargetEndAt = _dtFromMs(data['phaseTargetEndAtMs']);
+      _pausedAt = _dtFromMs(data['pausedAtMs']);
+
+      _snapshot = FocusTimerSnapshot(
+        hasActiveSession: true,
+        isRunning: isRunning,
+        isBreakPhase: isBreak,
+        mode: mode,
+        subMode: subMode,
+        focusCategory: data['focusCategory']?.toString() ?? 'Deep Work',
+        taskTitle: data['taskTitle']?.toString() ?? 'Handoff Focus Session',
+        connectedTaskId: data['connectedTaskId']?.toString(),
+        displaySeconds: displaySecs,
+        totalPlannedSeconds: plannedSecs,
+        totalFocusedSecondsSoFar: _accumulatedFocusSeconds,
+        currentRound: (data['currentRound'] as num?)?.toInt() ?? 1,
+        totalRounds: (data['totalRounds'] as num?)?.toInt() ?? 1,
+        pomodoroFocusMinutes: (data['pomodoroFocusMinutes'] as num?)?.toInt() ?? 25,
+        pomodoroBreakMinutes: (data['pomodoroBreakMinutes'] as num?)?.toInt() ?? 5,
+      );
+
+      if (isRunning) {
+        if (subMode == FocusSubMode.openFlowStopwatch &&
+            !isBreak &&
+            _phaseStartedAt != null) {
+          _updateClockState();
+          _startTicking();
+        } else if (_phaseTargetEndAt != null) {
+          final remaining = _phaseTargetEndAt!.difference(DateTime.now()).inSeconds;
+          if (remaining <= 0) {
+            await _onCountdownReachedZero();
+            return true;
+          }
+          _updateClockState();
+          _startTicking();
+        }
+      }
+      await _persistActiveTimer();
+      notifyListeners();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _clearPersistedTimer() async {
     if (sl.isRegistered<LocalStorageService>()) {
       await sl<LocalStorageService>().removePreference('focus_active_timer');
     }
+    AppPreferencesController().setActiveFocusHandoff(null);
     await FocusSoundscapePlayer.stop();
     await OsReminderService.cancelRunningFocusNotification();
     await HomeWidgetService.updateFocusTimerState(

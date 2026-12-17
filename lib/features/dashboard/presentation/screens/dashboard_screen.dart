@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
@@ -43,18 +44,32 @@ import 'package:orbito/features/focus/domain/models/focus_session.dart';
 import '../../../../core/network/supabase_service.dart';
 import '../../../../core/services/app_preferences_controller.dart';
 import '../../../../core/services/focus_alarm_service.dart';
+import '../../../../core/services/focus_session_controller.dart';
 import '../../../../core/services/home_widget_service.dart';
 import '../../../../core/services/voice_speech_service.dart';
+import '../../../../core/services/web_focus_bridge.dart';
 import '../../../../core/sync/sync_manager.dart';
 import '../../../../shared/widgets/quick_capture_dialog.dart';
 import '../../../settings/presentation/widgets/cloud_auth_dialog.dart';
 import '../../../settings/presentation/widgets/onboarding_dialog.dart';
+import '../../../settings/presentation/widgets/sync_conflict_diff_sheet.dart';
 import 'package:go_router/go_router.dart';
+import '../../../../features/progress/domain/models/progress_snapshot.dart';
+import '../../../../features/progress/domain/services/progress_tracker_engine.dart';
+import '../../../../features/progress/presentation/widgets/orbital_progress_hub_section.dart';
+import '../../../../features/vault/data/repositories/vault_repository.dart';
 
 class DashboardScreen extends StatefulWidget {
   final String? initialAction;
+  final String? initialUrl;
+  final String? initialTitle;
 
-  const DashboardScreen({super.key, this.initialAction});
+  const DashboardScreen({
+    super.key,
+    this.initialAction,
+    this.initialUrl,
+    this.initialTitle,
+  });
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -74,6 +89,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Map<String, int> _habitBestStreaks = {};
   Map<String, double> _habitRates = {};
   bool _syncBannerDismissed = false;
+  ProgressSnapshot? _progressSnapshot;
 
   int _lastWidgetActionSeq = 0;
 
@@ -83,7 +99,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _storage = sl<LocalStorageService>();
     FocusAlarmService().isRingingNotifier.addListener(_onAlarmChanged);
     AppPreferencesController().addListener(_onAlarmChanged);
-    HomeWidgetService.pendingWidgetActionNotifier.addListener(_onWidgetActionChanged);
+    HomeWidgetService.pendingWidgetActionNotifier.addListener(
+      _onWidgetActionChanged,
+    );
     if (sl.isRegistered<SyncManager>()) {
       sl<SyncManager>().dataRevision.addListener(_onAlarmChanged);
     }
@@ -95,7 +113,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _lastWidgetActionSeq = pending.seq;
         _handleInitialAction(pending.action);
       } else {
-        _handleInitialAction(widget.initialAction);
+        final searchParams = kIsWeb
+            ? WebFocusBridge.readCurrentSearchParams()
+            : const <String, String>{};
+        final effAction = widget.initialAction ?? searchParams['action'];
+        final effUrl =
+            widget.initialUrl ?? searchParams['url'] ?? searchParams['text'];
+        final effTitle = widget.initialTitle ?? searchParams['title'];
+        _handleInitialAction(effAction, url: effUrl, title: effTitle);
       }
     });
   }
@@ -103,24 +128,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void didUpdateWidget(covariant DashboardScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.initialAction != null && widget.initialAction != oldWidget.initialAction) {
+    if ((widget.initialAction != null &&
+            widget.initialAction != oldWidget.initialAction) ||
+        (widget.initialUrl != null &&
+            widget.initialUrl != oldWidget.initialUrl)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _handleInitialAction(widget.initialAction);
+        _handleInitialAction(
+          widget.initialAction ?? 'capture',
+          url: widget.initialUrl,
+          title: widget.initialTitle,
+        );
       });
     }
   }
 
   void _onWidgetActionChanged() {
     final pending = HomeWidgetService.pendingWidgetActionNotifier.value;
-    if (pending == null || pending.seq == _lastWidgetActionSeq || !mounted) return;
+    if (pending == null || pending.seq == _lastWidgetActionSeq || !mounted)
+      return;
     _lastWidgetActionSeq = pending.seq;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _handleInitialAction(pending.action);
     });
   }
 
-  void _handleInitialAction(String? action) {
-    if (!mounted || action == null) return;
+  void _handleInitialAction(String? action, {String? url, String? title}) {
+    if (!mounted || (action == null && (url == null || url.trim().isEmpty)))
+      return;
     if (action == 'voice_capture') {
       showModalBottomSheet(
         context: context,
@@ -131,12 +165,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
           autoStartListening: true,
         ),
       );
-    } else if (action == 'capture') {
+    } else if (action == 'capture' || (url != null && url.trim().isNotEmpty)) {
       showModalBottomSheet(
         context: context,
         isScrollControlled: true,
         backgroundColor: Colors.transparent,
-        builder: (ctx) => const QuickCaptureDialog(),
+        builder: (ctx) =>
+            QuickCaptureDialog(initialUrl: url, initialTitle: title),
       );
     } else if (action == 'briefing') {
       _openAudioBriefing();
@@ -153,7 +188,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void dispose() {
     FocusAlarmService().isRingingNotifier.removeListener(_onAlarmChanged);
     AppPreferencesController().removeListener(_onAlarmChanged);
-    HomeWidgetService.pendingWidgetActionNotifier.removeListener(_onWidgetActionChanged);
+    HomeWidgetService.pendingWidgetActionNotifier.removeListener(
+      _onWidgetActionChanged,
+    );
     if (sl.isRegistered<SyncManager>()) {
       sl<SyncManager>().dataRevision.removeListener(_onAlarmChanged);
     }
@@ -183,13 +220,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final nowMins = now.hour * 60 + now.minute;
     final shutdownMins = shutdown.hour * 60 + shutdown.minute;
     final todayStr = DateFormat('yyyy-MM-dd').format(now);
-    final lastDigestDate = _storage.getPreference('last_eod_digest_date') as String?;
+    final lastDigestDate =
+        _storage.getPreference('last_eod_digest_date') as String?;
 
-    if (nowMins >= shutdownMins && !_isEveningDone && lastDigestDate != todayStr) {
+    if (nowMins >= shutdownMins &&
+        !_isEveningDone &&
+        lastDigestDate != todayStr) {
       await _storage.setPreference('last_eod_digest_date', todayStr);
       if (!mounted) return;
 
-      final doneTasks = _todayTasks.where((t) => t['status'] == TaskStatus.completed.name).length;
+      final doneTasks = _todayTasks
+          .where((t) => t['status'] == TaskStatus.completed.name)
+          .length;
       final doneHabits = _todayCompletions.length;
       final summary = _focusStats;
       final tagsList = summary?.today.earnedTags ?? [];
@@ -218,7 +260,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(digestText, style: const TextStyle(fontSize: 13, height: 1.45)),
+              Text(
+                digestText,
+                style: const TextStyle(fontSize: 13, height: 1.45),
+              ),
               if (tagsList.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Wrap(
@@ -228,7 +273,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       .map(
                         (tag) => Chip(
                           visualDensity: VisualDensity.compact,
-                          label: Text(tag, style: const TextStyle(fontSize: 11)),
+                          label: Text(
+                            tag,
+                            style: const TextStyle(fontSize: 11),
+                          ),
                         ),
                       )
                       .toList(),
@@ -274,7 +322,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ? sl<FocusRepository>().getStatsSummary()
         : null;
 
-    final activeHabits = allHabits.where((h) => h['is_active'] != false).toList();
+    final activeHabits = allHabits
+        .where((h) => h['is_active'] != false)
+        .toList();
     final allCompletionsRaw = _storage.getAllCompletions();
     final computedStreaks = <String, int>{};
     final computedBestStreaks = <String, int>{};
@@ -299,6 +349,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       );
     }
 
+    final progressSnapshot = ProgressTrackerEngine.computeFromStorage(_storage);
+
     setState(() {
       _habits = activeHabits;
       _todayCompletions = completions;
@@ -311,6 +363,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _habitStreaks = computedStreaks;
       _habitBestStreaks = computedBestStreaks;
       _habitRates = computedRates;
+      _progressSnapshot = progressSnapshot;
     });
 
     HomeWidgetService.syncAllWidgets();
@@ -320,7 +373,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
     bool completedNow = false;
     if (sl.isRegistered<HabitRepository>()) {
-      completedNow = await sl<HabitRepository>().toggleCompletion(habitId: habitId, dateStr: today);
+      completedNow = await sl<HabitRepository>().toggleCompletion(
+        habitId: habitId,
+        dateStr: today,
+      );
     } else {
       final existing = _storage.getCompletion(habitId, today);
       if (existing != null) {
@@ -344,7 +400,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _toggleTaskStatus(Map<String, dynamic> task) async {
     final existing = TaskItem.fromMap(task);
-    final newStatus = existing.isCompleted ? TaskStatus.notStarted : TaskStatus.completed;
+    final newStatus = existing.isCompleted
+        ? TaskStatus.notStarted
+        : TaskStatus.completed;
     final updated = existing.copyWith(
       status: newStatus,
       completedAt: newStatus == TaskStatus.completed ? DateTime.now() : null,
@@ -368,17 +426,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void _openAudioBriefing() {
     final now = DateTime.now();
     final today = DateFormat('yyyy-MM-dd').format(now);
-    final allHabits = _storage.getAllHabits().map((h) => Habit.fromMap(h)).toList();
-    final allCompletions = _storage.getCompletionsForDate(today).map((c) => HabitCompletion.fromMap(c)).toList();
-    final allTasks = _storage.getTasksForDate(today).map((t) => TaskItem.fromMap(t)).toList();
+    final allHabits = _storage
+        .getAllHabits()
+        .map((h) => Habit.fromMap(h))
+        .toList();
+    final allCompletions = _storage
+        .getCompletionsForDate(today)
+        .map((c) => HabitCompletion.fromMap(c))
+        .toList();
+    final allTasks = _storage
+        .getTasksForDate(today)
+        .map((t) => TaskItem.fromMap(t))
+        .toList();
     final allFocus = sl.isRegistered<FocusRepository>()
         ? sl<FocusRepository>().getAllSessions()
         : <FocusSession>[];
     final activeGoals = sl.isRegistered<GoalRepository>()
         ? sl<GoalRepository>()
-            .getAllGoals()
-            .where((g) => g.status == GoalStatus.active)
-            .toList()
+              .getAllGoals()
+              .where((g) => g.status == GoalStatus.active)
+              .toList()
         : <Goal>[];
 
     final script = now.hour < 18
@@ -399,7 +466,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
             todayCompletions: allCompletions,
             notesCreatedToday: _storage
                 .getAllNotes()
-                .where((n) => (n['created_at']?.toString() ?? '').startsWith(today))
+                .where(
+                  (n) => (n['created_at']?.toString() ?? '').startsWith(today),
+                )
                 .length,
             focusSessions: allFocus,
           );
@@ -435,10 +504,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void _openGhostTriage(List<GhostTaskItem> ghostTasks) {
     showDialog(
       context: context,
-      builder: (ctx) => GhostTaskTriageDialog(
-        ghostTasks: ghostTasks,
-        onTriaged: _loadData,
-      ),
+      builder: (ctx) =>
+          GhostTaskTriageDialog(ghostTasks: ghostTasks, onTriaged: _loadData),
     );
   }
 
@@ -463,18 +530,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
       barrierDismissible: false,
       builder: (ctx) => FocusSprintDialog(
         taskTitle: task.title,
-        sprintMinutes: task.estimatedDurationMinutes > 0 ? task.estimatedDurationMinutes : 45,
+        sprintMinutes: task.estimatedDurationMinutes > 0
+            ? task.estimatedDurationMinutes
+            : 45,
       ),
     );
   }
 
-  Widget _buildSyncStatusBadge(BuildContext context, bool isDark, Color primaryColor) {
-    final supabase = sl.isRegistered<SupabaseService>() ? sl<SupabaseService>() : null;
-    final syncManager = sl.isRegistered<SyncManager>() ? sl<SyncManager>() : null;
+  Widget _buildSyncStatusBadge(
+    BuildContext context,
+    bool isDark,
+    Color primaryColor,
+  ) {
+    final supabase = sl.isRegistered<SupabaseService>()
+        ? sl<SupabaseService>()
+        : null;
+    final syncManager = sl.isRegistered<SyncManager>()
+        ? sl<SyncManager>()
+        : null;
     final isAuthenticated = supabase?.isAuthenticated == true;
     final isRealtime = syncManager?.isRealtimeActive == true;
     final isSyncing = syncManager?.status == SyncStatus.syncing;
-    final hasPendingOrError = (syncManager?.pendingQueueCount ?? 0) > 0 ||
+    final hasPendingOrError =
+        (syncManager?.pendingQueueCount ?? 0) > 0 ||
         syncManager?.status == SyncStatus.error;
 
     late final String label;
@@ -500,7 +578,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     } else {
       label = 'Synced';
       dotColor = primaryColor;
-      bgColor = isDark ? CalmColors.darkPrimaryTint : CalmColors.lightPrimaryTint;
+      bgColor = isDark
+          ? CalmColors.darkPrimaryTint
+          : CalmColors.lightPrimaryTint;
     }
 
     return InkWell(
@@ -514,7 +594,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       },
       borderRadius: BorderRadius.circular(20),
       child: Tooltip(
-        message: isAuthenticated ? 'Cloud Sync & Account Settings' : 'Local-only mode • Tap to Sign In',
+        message: isAuthenticated
+            ? 'Cloud Sync & Account Settings'
+            : 'Local-only mode • Tap to Sign In',
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(
@@ -527,7 +609,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Container(
                 width: 6,
                 height: 6,
-                decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+                decoration: BoxDecoration(
+                  color: dotColor,
+                  shape: BoxShape.circle,
+                ),
               ),
               const SizedBox(width: 5),
               Text(
@@ -550,7 +635,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final now = DateTime.now();
     final dateStr = DateFormat('EEEE, MMMM d').format(now);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final primaryColor = isDark ? CalmColors.darkPrimary : CalmColors.lightPrimary;
+    final primaryColor = isDark
+        ? CalmColors.darkPrimary
+        : CalmColors.lightPrimary;
     final screenWidth = MediaQuery.sizeOf(context).width;
     final isCompactMobile = screenWidth < 600;
     final isMobileShell = screenWidth < 800;
@@ -565,44 +652,53 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final totalHabits = _habits.length;
     final completedHabits = _todayCompletions.length;
     final totalTasks = _todayTasks.length;
-    final completedTasks = _todayTasks.where((t) => t['status'] == TaskStatus.completed.name).length;
-    
+    final completedTasks = _todayTasks
+        .where((t) => t['status'] == TaskStatus.completed.name)
+        .length;
+
     final totalItems = totalHabits + totalTasks;
     final completedItems = completedHabits + completedTasks;
     final progress = totalItems > 0 ? (completedItems / totalItems) : 0.0;
 
     // Top Priorities & Stacked Pending-First Ordering
-    final sortedPriorityMaps = _todayTasks
-        .where((t) => t['is_top_priority'] == true)
-        .toList()
-      ..sort((a, b) {
-        final ta = TaskItem.fromMap(a);
-        final tb = TaskItem.fromMap(b);
-        return ItemStackSorter.compare(
-          aDone: ta.isCompleted,
-          bDone: tb.isCompleted,
-          aTop: ta.isTopPriority,
-          bTop: tb.isTopPriority,
-          aStatus: ta.status,
-          bStatus: tb.status,
-          aPriority: ta.priority,
-          bPriority: tb.priority,
-          aStackOrder: ta.stackOrder,
-          bStackOrder: tb.stackOrder,
-          aCreatedAt: ta.createdAt,
-          bCreatedAt: tb.createdAt,
-        );
-      });
+    final sortedPriorityMaps =
+        _todayTasks.where((t) => t['is_top_priority'] == true).toList()
+          ..sort((a, b) {
+            final ta = TaskItem.fromMap(a);
+            final tb = TaskItem.fromMap(b);
+            return ItemStackSorter.compare(
+              aDone: ta.isCompleted,
+              bDone: tb.isCompleted,
+              aTop: ta.isTopPriority,
+              bTop: tb.isTopPriority,
+              aStatus: ta.status,
+              bStatus: tb.status,
+              aPriority: ta.priority,
+              bPriority: tb.priority,
+              aStackOrder: ta.stackOrder,
+              bStackOrder: tb.stackOrder,
+              aCreatedAt: ta.createdAt,
+              bCreatedAt: tb.createdAt,
+            );
+          });
     final priorities = sortedPriorityMaps.take(3).toList();
 
     final sortedHabits = List<Map<String, dynamic>>.from(_habits)
       ..sort((a, b) {
         final ha = Habit.fromMap(a);
         final hb = Habit.fromMap(b);
-        final aComp = _todayCompletions.where((c) => c['habit_id'] == ha.id).firstOrNull;
-        final bComp = _todayCompletions.where((c) => c['habit_id'] == hb.id).firstOrNull;
-        final aDone = aComp?['status']?.toString() == 'completed' || (aComp != null && aComp['status'] == null);
-        final bDone = bComp?['status']?.toString() == 'completed' || (bComp != null && bComp['status'] == null);
+        final aComp = _todayCompletions
+            .where((c) => c['habit_id'] == ha.id)
+            .firstOrNull;
+        final bComp = _todayCompletions
+            .where((c) => c['habit_id'] == hb.id)
+            .firstOrNull;
+        final aDone =
+            aComp?['status']?.toString() == 'completed' ||
+            (aComp != null && aComp['status'] == null);
+        final bDone =
+            bComp?['status']?.toString() == 'completed' ||
+            (bComp != null && bComp['status'] == null);
         return ItemStackSorter.compare(
           aDone: aDone,
           bDone: bDone,
@@ -640,54 +736,74 @@ class _DashboardScreenState extends State<DashboardScreen> {
               if (isCompactMobile) ...[
                 Row(
                   children: [
-                    const OrbitoLogoMark(size: 24),
-                    const SizedBox(width: 8),
+                    const OrbitoLogoMark(size: 22),
+                    const SizedBox(width: 6),
                     Expanded(
                       child: Text(
                         dateStr.toUpperCase(),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 11,
+                          fontSize: 10.5,
                           fontWeight: FontWeight.w700,
-                          letterSpacing: 1.1,
-                          color: isDark ? CalmColors.darkTextMuted : CalmColors.lightTextMuted,
+                          letterSpacing: 0.8,
+                          color: isDark
+                              ? CalmColors.darkTextMuted
+                              : CalmColors.lightTextMuted,
                         ),
                       ),
                     ),
                     IconButton(
                       visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                      constraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 28,
+                      ),
                       padding: EdgeInsets.zero,
-                      icon: const Icon(Icons.assignment_turned_in_outlined, size: 19),
+                      icon: const Icon(
+                        Icons.assignment_turned_in_outlined,
+                        size: 17,
+                      ),
                       tooltip: 'Copy Today\'s Done & Brag Sheet',
                       onPressed: () => StandupWorklogSheet.show(context),
                     ),
                     IconButton(
                       visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                      constraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 28,
+                      ),
                       padding: EdgeInsets.zero,
-                      icon: const Icon(Icons.headphones_outlined, size: 19),
+                      icon: const Icon(Icons.headphones_outlined, size: 17),
                       tooltip: 'Listen to Daily Executive Briefing',
                       onPressed: _openAudioBriefing,
                     ),
                     IconButton(
                       visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                      constraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 28,
+                      ),
                       padding: EdgeInsets.zero,
-                      icon: const Icon(Icons.center_focus_strong_outlined, size: 19),
+                      icon: const Icon(
+                        Icons.center_focus_strong_outlined,
+                        size: 17,
+                      ),
                       tooltip: 'Focus Centre',
                       onPressed: () => context.go('/focus'),
                     ),
                     IconButton(
                       visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                      constraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 28,
+                      ),
                       padding: EdgeInsets.zero,
-                      icon: const Icon(Icons.settings_outlined, size: 19),
+                      icon: const Icon(Icons.settings_outlined, size: 17),
                       tooltip: 'Settings & Profile',
                       onPressed: () => context.go('/settings'),
                     ),
-                    const SizedBox(width: 4),
+                    const SizedBox(width: 2),
                     _buildSyncStatusBadge(context, isDark, primaryColor),
                   ],
                 ),
@@ -716,7 +832,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
                               letterSpacing: 1.2,
-                              color: isDark ? CalmColors.darkTextMuted : CalmColors.lightTextMuted,
+                              color: isDark
+                                  ? CalmColors.darkTextMuted
+                                  : CalmColors.lightTextMuted,
                             ),
                           ),
                           const SizedBox(height: 2),
@@ -737,8 +855,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     Row(
                       children: [
                         IconButton(
-                          icon: const Icon(Icons.assignment_turned_in_outlined, size: 20),
-                          tooltip: 'Standup Worklog & Brag Sheet (Copy & Paste)',
+                          icon: const Icon(
+                            Icons.assignment_turned_in_outlined,
+                            size: 20,
+                          ),
+                          tooltip:
+                              'Standup Worklog & Brag Sheet (Copy & Paste)',
                           onPressed: () => StandupWorklogSheet.show(context),
                         ),
                         IconButton(
@@ -754,20 +876,195 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               const SizedBox(height: 16),
 
+              // #39 Cross-Device Active Focus Session Handoff Banner
+              if (FocusSessionController().pendingRemoteHandoff != null) ...[
+                Builder(
+                  builder: (_) {
+                    final handoff =
+                        FocusSessionController().pendingRemoteHandoff!;
+                    final taskTitle =
+                        handoff['taskTitle']?.toString() ?? 'Focus Sprint';
+                    final plat =
+                        handoff['sourcePlatform']?.toString() ?? 'other device';
+                    final secs =
+                        (handoff['displaySeconds'] as num?)?.toInt() ?? 0;
+                    final mm = (secs ~/ 60).toString().padLeft(2, '0');
+                    final ss = (secs % 60).toString().padLeft(2, '0');
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: CalmCard(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        borderColor: const Color(
+                          0xFF38BDF8,
+                        ).withValues(alpha: 0.45),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.phonelink_rounded,
+                              size: 19,
+                              color: Color(0xFF38BDF8),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Active Focus on $plat ($mm:$ss)',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  Text(
+                                    taskTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: Colors.grey,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            ElevatedButton(
+                              onPressed: () async {
+                                await FocusSessionController()
+                                    .adoptRemoteHandoff(handoff);
+                                if (context.mounted) context.go('/focus');
+                              },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF38BDF8),
+                                foregroundColor: Colors.black,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                              ),
+                              child: const Text(
+                                'Resume Here',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+
+              // #B Offline Sync Conflict Diff Alert
+              if (sl.isRegistered<SyncManager>() &&
+                  sl<SyncManager>().getPendingConflicts().isNotEmpty) ...[
+                CalmCard(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  borderColor: CalmColors.warning.withValues(alpha: 0.55),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.compare_arrows_rounded,
+                        size: 19,
+                        color: CalmColors.warning,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          '${sl<SyncManager>().getPendingConflicts().length} offline sync conflict(s) awaiting side-by-side review',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () async {
+                          await SyncConflictDiffSheet.show(context);
+                          if (mounted) _loadData();
+                        },
+                        child: const Text(
+                          'Resolve',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+
+              // #21 Vacation / Pause Streak Shield Status Badge
+              if (AppPreferencesController().isDateInVacation(now)) ...[
+                CalmCard(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 9,
+                  ),
+                  borderColor: const Color(0xFF38BDF8).withValues(alpha: 0.35),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.beach_access_rounded,
+                        size: 18,
+                        color: Color(0xFF38BDF8),
+                      ),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Pause / Vacation Shield active today — Habit streaks are safely protected.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => context.go('/habits'),
+                        child: const Text(
+                          'Manage',
+                          style: TextStyle(fontSize: 11.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+
               // Prompt to sign in with Email when running Local-Only
               if (!_syncBannerDismissed &&
                   sl.isRegistered<SupabaseService>() &&
                   !sl<SupabaseService>().isAuthenticated) ...[
                 CalmCard(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
                   child: Row(
                     children: [
-                      const Icon(Icons.cloud_off_rounded, size: 18, color: Colors.amber),
+                      const Icon(
+                        Icons.cloud_off_rounded,
+                        size: 18,
+                        color: Colors.amber,
+                      ),
                       const SizedBox(width: 10),
                       const Expanded(
                         child: Text(
                           'Local only • Sign in with email to sync Mobile & Web',
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -777,14 +1074,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           final ok = await CloudAuthDialog.show(context);
                           if (ok && mounted) _loadData();
                         },
-                        child: const Text('Sign In', style: TextStyle(fontSize: 12)),
+                        child: const Text(
+                          'Sign In',
+                          style: TextStyle(fontSize: 12),
+                        ),
                       ),
                       IconButton(
                         visualDensity: VisualDensity.compact,
-                        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                        constraints: const BoxConstraints(
+                          minWidth: 28,
+                          minHeight: 28,
+                        ),
                         padding: EdgeInsets.zero,
-                        icon: const Icon(Icons.close, size: 16, color: Colors.grey),
-                        onPressed: () => setState(() => _syncBannerDismissed = true),
+                        icon: const Icon(
+                          Icons.close,
+                          size: 16,
+                          color: Colors.grey,
+                        ),
+                        onPressed: () =>
+                            setState(() => _syncBannerDismissed = true),
                       ),
                     ],
                   ),
@@ -795,10 +1103,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
               // Smart Personal Assistant Quick Capture Bar
               SmartCaptureBar(
                 onSubmit: (val) async {
-                  await sl<AssistantRepository>().createFromNaturalLanguage(val);
+                  final messenger = ScaffoldMessenger.of(context);
+                  await sl<AssistantRepository>().createFromNaturalLanguage(
+                    val,
+                  );
                   _loadData();
                   if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
+                    messenger.showSnackBar(
                       const SnackBar(
                         content: Text('Captured! Scheduled & prioritized.'),
                         behavior: SnackBarBehavior.floating,
@@ -835,12 +1146,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                         borderRadius: BorderRadius.circular(p.cardRadius),
                         border: Border.all(
-                          color: p.primary.withValues(alpha: spec.isDark ? 0.38 : 0.28),
+                          color: p.primary.withValues(
+                            alpha: spec.isDark ? 0.38 : 0.28,
+                          ),
                           width: 1.2,
                         ),
                         boxShadow: [
                           BoxShadow(
-                            color: p.primary.withValues(alpha: spec.isDark ? 0.14 : 0.08),
+                            color: p.primary.withValues(
+                              alpha: spec.isDark ? 0.14 : 0.08,
+                            ),
                             blurRadius: 20,
                             offset: const Offset(0, 6),
                           ),
@@ -852,7 +1167,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           Row(
                             children: [
                               Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
                                 decoration: BoxDecoration(
                                   color: p.primaryTint,
                                   borderRadius: BorderRadius.circular(8),
@@ -860,7 +1178,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Icon(Icons.center_focus_strong, size: 13, color: p.primary),
+                                    Icon(
+                                      Icons.center_focus_strong,
+                                      size: 13,
+                                      color: p.primary,
+                                    ),
                                     const SizedBox(width: 5),
                                     Text(
                                       'FOCUS CENTRE',
@@ -874,54 +1196,92 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   ],
                                 ),
                               ),
-                              const Spacer(),
-                              if (_focusStats != null)
-                                Text(
-                                  'LVL ${_focusStats!.rankProfile.level} • ${_focusStats!.rankProfile.rankTitle}',
-                                  style: TextStyle(
-                                    color: p.secondary,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
+                              if (_focusStats != null) ...[
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'LVL ${_focusStats!.rankProfile.level} • ${_focusStats!.rankProfile.rankTitle}',
+                                    textAlign: TextAlign.end,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: p.secondary,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                    ),
                                   ),
                                 ),
+                              ],
                             ],
                           ),
                           const SizedBox(height: 10),
                           Text(
-                            _focusStats != null && _focusStats!.today.sessionCount > 0
+                            _focusStats != null &&
+                                    _focusStats!.today.sessionCount > 0
                                 ? 'Today: ${_focusStats!.today.formattedDuration} • Week: ${_focusStats!.thisWeek.formattedDuration} • Month: ${_focusStats!.thisMonth.formattedDuration}'
                                 : 'Choose Pomodoro cycles or Focus On My Own to earn Achievement Tags & XP',
-                            style: TextStyle(color: cardTextColor, fontSize: 12.5, height: 1.35),
+                            style: TextStyle(
+                              color: cardTextColor,
+                              fontSize: 12.5,
+                              height: 1.35,
+                            ),
                           ),
                           const SizedBox(height: 14),
                           Row(
                             children: [
                               Expanded(
                                 child: ElevatedButton.icon(
-                                  onPressed: () => context.go('/focus?mode=pomodoro'),
+                                  onPressed: () =>
+                                      context.go('/focus?mode=pomodoro'),
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: p.primary,
                                     foregroundColor: p.onPrimary,
                                     elevation: 0,
-                                    padding: const EdgeInsets.symmetric(vertical: 11),
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 11,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
                                   ),
                                   icon: const Icon(Icons.timelapse, size: 16),
-                                  label: const Text('Pomodoro', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                  label: const Text(
+                                    'Pomodoro',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 10),
                               Expanded(
                                 child: OutlinedButton.icon(
-                                  onPressed: () => context.go('/focus?mode=customOwn'),
+                                  onPressed: () =>
+                                      context.go('/focus?mode=customOwn'),
                                   style: OutlinedButton.styleFrom(
                                     foregroundColor: p.secondary,
-                                    side: BorderSide(color: p.secondary.withValues(alpha: 0.7)),
-                                    padding: const EdgeInsets.symmetric(vertical: 11),
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    side: BorderSide(
+                                      color: p.secondary.withValues(alpha: 0.7),
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 11,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
                                   ),
-                                  icon: const Icon(Icons.self_improvement, size: 16),
-                                  label: const Text('Focus On My Own', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                  icon: const Icon(
+                                    Icons.self_improvement,
+                                    size: 16,
+                                  ),
+                                  label: const Text(
+                                    'Focus On My Own',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ],
@@ -938,17 +1298,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
               if (!_isMorningDone)
                 CalmCard(
                   padding: const EdgeInsets.all(16),
-                  backgroundColor: isDark ? CalmColors.darkSurface : CalmColors.lightSurface,
+                  backgroundColor: isDark
+                      ? CalmColors.darkSurface
+                      : CalmColors.lightSurface,
                   child: Row(
                     children: [
                       Container(
                         width: 42,
                         height: 42,
                         decoration: BoxDecoration(
-                          color: isDark ? CalmColors.darkPrimaryTint : CalmColors.lightPrimaryTint,
+                          color: isDark
+                              ? CalmColors.darkPrimaryTint
+                              : CalmColors.lightPrimaryTint,
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: Icon(Icons.wb_sunny_outlined, color: primaryColor, size: 22),
+                        child: Icon(
+                          Icons.wb_sunny_outlined,
+                          color: primaryColor,
+                          size: 22,
+                        ),
                       ),
                       const SizedBox(width: 14),
                       Expanded(
@@ -976,18 +1344,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         style: ElevatedButton.styleFrom(
                           backgroundColor: primaryColor,
                           foregroundColor: isDark ? Colors.black : Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
                         ),
-                        child: const Text('Start', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                        child: const Text(
+                          'Start',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                       ),
                     ],
                   ),
                 )
               else if (!_isEveningDone &&
                   (hour > AppPreferencesController().eveningShutdownTime.hour ||
-                      (hour == AppPreferencesController().eveningShutdownTime.hour &&
-                          now.minute >= AppPreferencesController().eveningShutdownTime.minute) ||
+                      (hour ==
+                              AppPreferencesController()
+                                  .eveningShutdownTime
+                                  .hour &&
+                          now.minute >=
+                              AppPreferencesController()
+                                  .eveningShutdownTime
+                                  .minute) ||
                       hour >= 18))
                 CalmCard(
                   padding: const EdgeInsets.all(16),
@@ -997,10 +1382,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         width: 42,
                         height: 42,
                         decoration: BoxDecoration(
-                          color: CalmColors.lightLavender.withOpacity(0.15),
+                          color: CalmColors.lightLavender.withValues(
+                            alpha: 0.15,
+                          ),
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: Icon(Icons.nightlight_round, color: CalmColors.lightLavender, size: 22),
+                        child: Icon(
+                          Icons.nightlight_round,
+                          color: CalmColors.lightLavender,
+                          size: 22,
+                        ),
                       ),
                       const SizedBox(width: 14),
                       const Expanded(
@@ -1009,7 +1400,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           children: [
                             Text(
                               'EVENING SHUTDOWN',
-                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.8),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 0.8,
+                              ),
                             ),
                             Text(
                               'Close your day, reflect on wins, and prepare tomorrow.',
@@ -1023,15 +1418,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         style: ElevatedButton.styleFrom(
                           backgroundColor: CalmColors.lightLavender,
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
                         ),
-                        child: const Text('Reflect', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                        child: const Text(
+                          'Reflect',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                       ),
                     ],
                   ),
                 ),
-              if (_workloadEvaluation != null && _workloadEvaluation!.isOverloaded) ...[
+              if (_workloadEvaluation != null &&
+                  _workloadEvaluation!.isOverloaded) ...[
                 const SizedBox(height: 16),
                 WorkloadRealityBanner(
                   evaluation: _workloadEvaluation!,
@@ -1043,9 +1450,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ReadLaterResurfacerCard(
                   items: _staleReadLater,
                   onScheduleForSunday: (item) async {
+                    final messenger = ScaffoldMessenger.of(context);
                     final now = DateTime.now();
-                    final nextSunday = now.add(Duration(days: (7 - now.weekday) % 7));
-                    final nextSundayStr = DateFormat('yyyy-MM-dd').format(nextSunday);
+                    final nextSunday = now.add(
+                      Duration(days: (7 - now.weekday) % 7),
+                    );
+                    final nextSundayStr = DateFormat(
+                      'yyyy-MM-dd',
+                    ).format(nextSunday);
                     final newTask = TaskItem(
                       id: const Uuid().v4(),
                       title: 'Read & review: ${item.note.title}',
@@ -1060,8 +1472,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     }
                     _loadData();
                     if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Scheduled "${item.note.title}" for Sunday!')),
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Scheduled "${item.note.title}" for Sunday!',
+                          ),
+                        ),
                       );
                     }
                   },
@@ -1090,13 +1506,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'DAILY PROGRESS',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.1),
+                        const Expanded(
+                          child: Text(
+                            'DAILY PROGRESS',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.1,
+                            ),
+                          ),
                         ),
+                        const SizedBox(width: 8),
                         Text(
                           '${(progress * 100).toInt()}% Done',
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: primaryColor),
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: primaryColor,
+                          ),
                         ),
                       ],
                     ),
@@ -1106,29 +1535,116 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       child: LinearProgressIndicator(
                         value: progress,
                         minHeight: 7,
-                        backgroundColor: isDark ? CalmColors.darkSurfaceInset : CalmColors.lightSurfaceInset,
+                        backgroundColor: isDark
+                            ? CalmColors.darkSurfaceInset
+                            : CalmColors.lightSurfaceInset,
                         valueColor: AlwaysStoppedAnimation<Color>(primaryColor),
                       ),
                     ),
                     const SizedBox(height: 10),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          '$completedHabits of $totalHabits habits completed',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: isDark ? CalmColors.darkTextMuted : CalmColors.lightTextMuted,
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        spacing: 12,
+                        runSpacing: 4,
+                        alignment: WrapAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            '$completedHabits of $totalHabits habits completed',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: isDark
+                                  ? CalmColors.darkTextMuted
+                                  : CalmColors.lightTextMuted,
+                            ),
                           ),
-                        ),
-                        Text(
-                          '$completedTasks of $totalTasks tasks finished',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: isDark ? CalmColors.darkTextMuted : CalmColors.lightTextMuted,
+                          Text(
+                            '$completedTasks of $totalTasks tasks finished',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: isDark
+                                  ? CalmColors.darkTextMuted
+                                  : CalmColors.lightTextMuted,
+                            ),
                           ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_progressSnapshot != null) ...[
+                const SizedBox(height: 16),
+                OrbitalProgressHubSection(
+                  snapshot: _progressSnapshot!,
+                  compactHeader: true,
+                  onOpenFullInsights: () =>
+                      context.go('/insights?tab=progress'),
+                  onOpenGoals: () => context.go('/planner?tab=goals'),
+                ),
+              ],
+              const SizedBox(height: 14),
+              CalmCard(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: primaryColor.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: Icon(
+                        Icons.folder_shared_outlined,
+                        color: primaryColor,
+                        size: 19,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'DOCUMENT & PDF VAULT (${sl.isRegistered<VaultRepository>() ? sl<VaultRepository>().getDocuments().length : 0})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                              color: primaryColor,
+                            ),
+                          ),
+                          const Text(
+                            'Save resumes, PDFs & docs once and open across Laptop & Phone.',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: Colors.grey,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      onPressed: () => context.go('/notes?tab=vault'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: primaryColor,
+                        foregroundColor: Colors.white,
+                        minimumSize: Size.zero,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
                         ),
-                      ],
+                      ),
+                      child: const Text(
+                        'Open Vault',
+                        style: TextStyle(fontSize: 11.5),
+                      ),
                     ),
                   ],
                 ),
@@ -1138,7 +1654,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 const SizedBox(height: 16),
                 CalmCard(
                   padding: const EdgeInsets.all(14),
-                  backgroundColor: isDark ? const Color(0xFF1E1712) : const Color(0xFFFDF6F0),
+                  backgroundColor: isDark
+                      ? const Color(0xFF1E1712)
+                      : const Color(0xFFFDF6F0),
                   child: Row(
                     children: [
                       Container(
@@ -1148,7 +1666,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           color: Colors.amber.withValues(alpha: 0.18),
                           borderRadius: BorderRadius.circular(10),
                         ),
-                        child: const Icon(Icons.psychology_alt_outlined, color: Colors.amber, size: 20),
+                        child: const Icon(
+                          Icons.psychology_alt_outlined,
+                          color: Colors.amber,
+                          size: 20,
+                        ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -1178,10 +1700,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         style: ElevatedButton.styleFrom(
                           backgroundColor: Colors.orange,
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
                         ),
-                        child: const Text('Triage', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                        child: const Text(
+                          'Triage',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -1193,8 +1726,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 const SizedBox(height: 16),
                 NextBestActionCard(
                   recommendation: nextBestAction,
-                  onStartSprint: () => _launchFocusSprint(nextBestAction.recommendedTask),
-                  onOpenDossier: () => _openDossierSheet(nextBestAction.recommendedTask),
+                  onStartSprint: () =>
+                      _launchFocusSprint(nextBestAction.recommendedTask),
+                  onOpenDossier: () =>
+                      _openDossierSheet(nextBestAction.recommendedTask),
                 ),
               ],
 
@@ -1207,8 +1742,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     .toList();
                 final windowHabits = _habits.where((h) {
                   final hId = h['id'];
-                  final part = DayPart.fromHabitIcon(h['icon_name']?.toString());
-                  final isDone = _todayCompletions.any((c) => c['habit_id'] == hId);
+                  final part = DayPart.fromHabitIcon(
+                    h['icon_name']?.toString(),
+                  );
+                  final isDone = _todayCompletions.any(
+                    (c) => c['habit_id'] == hId,
+                  );
                   return part == currentPart && !isDone;
                 }).toList();
                 if (windowTasks.isEmpty && windowHabits.isEmpty) {
@@ -1227,7 +1766,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             color: accent.withValues(alpha: 0.14),
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: Icon(currentPart.icon, size: 19, color: accent),
+                          child: Icon(
+                            currentPart.icon,
+                            size: 19,
+                            color: accent,
+                          ),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -1246,7 +1789,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               const SizedBox(height: 2),
                               Text(
                                 '${windowTasks.length} task${windowTasks.length == 1 ? '' : 's'} & ${windowHabits.length} habit${windowHabits.length == 1 ? '' : 's'} queued (${currentPart.timeRangeLabel})',
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -1257,7 +1803,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           onPressed: () => context.go(
                             windowTasks.isNotEmpty ? '/planner' : '/habits',
                           ),
-                          child: const Text('Open', style: TextStyle(fontSize: 12)),
+                          child: const Text(
+                            'Open',
+                            style: TextStyle(fontSize: 12),
+                          ),
                         ),
                       ],
                     ),
@@ -1284,11 +1833,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   child: Center(
                     child: Column(
                       children: [
-                        Icon(Icons.flag_outlined, size: 28, color: isDark ? CalmColors.darkTextMuted : CalmColors.lightTextMuted),
+                        Icon(
+                          Icons.flag_outlined,
+                          size: 28,
+                          color: isDark
+                              ? CalmColors.darkTextMuted
+                              : CalmColors.lightTextMuted,
+                        ),
                         const SizedBox(height: 8),
                         const Text(
                           'No top priorities selected for today',
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
                         const SizedBox(height: 4),
                         const Text(
@@ -1310,7 +1868,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: CalmCard(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
                       onTap: () => _toggleTaskStatus(task),
                       child: Row(
                         children: [
@@ -1318,15 +1879,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             width: 24,
                             height: 24,
                             decoration: BoxDecoration(
-                              color: isDark ? CalmColors.darkPrimaryTint : CalmColors.lightPrimaryTint,
+                              color: isDark
+                                  ? CalmColors.darkPrimaryTint
+                                  : CalmColors.lightPrimaryTint,
                               shape: BoxShape.circle,
                             ),
                             alignment: Alignment.center,
                             child: isDone
-                                ? Icon(Icons.check, size: 14, color: primaryColor)
+                                ? Icon(
+                                    Icons.check,
+                                    size: 14,
+                                    color: primaryColor,
+                                  )
                                 : Text(
                                     '$idx',
-                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primaryColor),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: primaryColor,
+                                    ),
                                   ),
                           ),
                           const SizedBox(width: 12),
@@ -1339,7 +1910,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   style: TextStyle(
                                     fontSize: 14,
                                     fontWeight: FontWeight.w600,
-                                    decoration: isDone ? TextDecoration.lineThrough : null,
+                                    decoration: isDone
+                                        ? TextDecoration.lineThrough
+                                        : null,
                                     color: isDone ? Colors.grey : null,
                                   ),
                                 ),
@@ -1351,7 +1924,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   children: [
                                     Text(
                                       '${taskObj.estimatedDurationMinutes} min',
-                                      style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: Colors.grey,
+                                      ),
                                     ),
                                     ItemStatusChip(
                                       status: taskObj.status,
@@ -1380,14 +1956,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           ),
                           if (!isDone)
                             IconButton(
-                              icon: Icon(Icons.timer_outlined, size: 17, color: primaryColor),
-                              tooltip: 'Start ${taskObj.effectivePomodoroMinutes}m Pomodoro',
+                              icon: Icon(
+                                Icons.timer_outlined,
+                                size: 17,
+                                color: primaryColor,
+                              ),
+                              tooltip:
+                                  'Start ${taskObj.effectivePomodoroMinutes}m Pomodoro',
                               visualDensity: VisualDensity.compact,
                               padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                              constraints: const BoxConstraints(
+                                minWidth: 28,
+                                minHeight: 28,
+                              ),
                               onPressed: () {
-                                final title = Uri.encodeComponent(taskObj.title);
-                                context.go('/focus?mode=pomodoro&taskId=${taskObj.id}&title=$title&minutes=${taskObj.effectivePomodoroMinutes}');
+                                final title = Uri.encodeComponent(
+                                  taskObj.title,
+                                );
+                                context.go(
+                                  '/focus?mode=pomodoro&taskId=${taskObj.id}&title=$title&minutes=${taskObj.effectivePomodoroMinutes}',
+                                );
                               },
                             ),
                           PriorityChip(priority: taskObj.priority),
@@ -1396,7 +1984,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             icon: const Icon(Icons.article_outlined, size: 16),
                             tooltip: 'Executive Dossier',
                             visualDensity: VisualDensity.compact,
-                            color: isDark ? CalmColors.darkTextMuted : CalmColors.lightTextMuted,
+                            color: isDark
+                                ? CalmColors.darkTextMuted
+                                : CalmColors.lightTextMuted,
                             onPressed: () => _openDossierSheet(taskObj),
                           ),
                         ],
@@ -1412,7 +2002,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 subtitle: 'Daily consistency checklist',
                 trailing: TextButton(
                   onPressed: () => context.go('/habits'),
-                  child: const Text('All Habits', style: TextStyle(fontSize: 12)),
+                  child: const Text(
+                    'All Habits',
+                    style: TextStyle(fontSize: 12),
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -1423,16 +2016,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   child: Center(
                     child: Column(
                       children: [
-                        const Icon(Icons.spa_outlined, size: 28, color: Colors.grey),
+                        const Icon(
+                          Icons.spa_outlined,
+                          size: 28,
+                          color: Colors.grey,
+                        ),
                         const SizedBox(height: 8),
-                        const Text('No habits created yet', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+                        const Text(
+                          'No habits created yet',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
                         const SizedBox(height: 6),
                         ElevatedButton(
                           onPressed: () => context.go('/habits'),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: primaryColor,
                             foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
                           ),
                           child: const Text('Create your first habit'),
                         ),
@@ -1444,14 +2049,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ...sortedHabits.map((habitMap) {
                   final habit = Habit.fromMap(habitMap);
                   final habitId = habit.id;
-                  final comp = _todayCompletions.where((c) => c['habit_id'] == habitId).firstOrNull;
-                  final isDone = comp != null && (comp['status'] == null || comp['status'] == 'completed');
+                  final comp = _todayCompletions
+                      .where((c) => c['habit_id'] == habitId)
+                      .firstOrNull;
+                  final isDone =
+                      comp != null &&
+                      (comp['status'] == null || comp['status'] == 'completed');
                   final rate = (_habitRates[habitId] ?? 0).toStringAsFixed(0);
 
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: CalmCard(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
                       onTap: () => _toggleHabit(habitId),
                       child: Row(
                         children: [
@@ -1463,12 +2075,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               color: isDone ? primaryColor : Colors.transparent,
                               borderRadius: BorderRadius.circular(6),
                               border: Border.all(
-                                color: isDone ? primaryColor : (isDark ? CalmColors.darkBorder : CalmColors.lightBorder),
+                                color: isDone
+                                    ? primaryColor
+                                    : (isDark
+                                          ? CalmColors.darkBorder
+                                          : CalmColors.lightBorder),
                                 width: 1.5,
                               ),
                             ),
                             child: isDone
-                                ? Icon(Icons.check, size: 16, color: isDark ? Colors.black : Colors.white)
+                                ? Icon(
+                                    Icons.check,
+                                    size: 16,
+                                    color: isDark ? Colors.black : Colors.white,
+                                  )
                                 : null,
                           ),
                           const SizedBox(width: 14),
@@ -1481,7 +2101,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   style: TextStyle(
                                     fontSize: 14,
                                     fontWeight: FontWeight.w600,
-                                    decoration: isDone ? TextDecoration.lineThrough : null,
+                                    decoration: isDone
+                                        ? TextDecoration.lineThrough
+                                        : null,
                                     color: isDone ? Colors.grey : null,
                                   ),
                                 ),
@@ -1493,13 +2115,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   children: [
                                     Text(
                                       '${habit.category} • $rate% (30d)',
-                                      style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: Colors.grey,
+                                      ),
                                     ),
                                     if (habit.priority != Priority.medium)
                                       PriorityChip(priority: habit.priority),
                                     if (habit.status != TaskStatus.notStarted)
                                       ItemStatusChip(
-                                        status: isDone ? TaskStatus.completed : habit.status,
+                                        status: isDone
+                                            ? TaskStatus.completed
+                                            : habit.status,
                                         compact: true,
                                       ),
                                     if (habit.dayPart != DayPart.anytime)
@@ -1523,14 +2150,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           ),
                           if (!isDone)
                             IconButton(
-                              icon: Icon(Icons.timer_outlined, size: 17, color: primaryColor),
-                              tooltip: 'Start ${habit.pomodoroMinutes}m Pomodoro',
+                              icon: Icon(
+                                Icons.timer_outlined,
+                                size: 17,
+                                color: primaryColor,
+                              ),
+                              tooltip:
+                                  'Start ${habit.pomodoroMinutes}m Pomodoro',
                               visualDensity: VisualDensity.compact,
                               padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                              constraints: const BoxConstraints(
+                                minWidth: 28,
+                                minHeight: 28,
+                              ),
                               onPressed: () {
                                 final title = Uri.encodeComponent(habit.title);
-                                context.go('/focus?mode=pomodoro&title=$title&minutes=${habit.pomodoroMinutes}');
+                                context.go(
+                                  '/focus?mode=pomodoro&title=$title&minutes=${habit.pomodoroMinutes}',
+                                );
                               },
                             ),
                           const SizedBox(width: 4),

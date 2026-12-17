@@ -68,12 +68,14 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
   List<TaskItem> _todayPendingTasks = [];
   List<Note> _allNotes = [];
   late FocusStatsSummary _summary;
+  bool _lastActiveSession = false;
 
   @override
   void initState() {
     super.initState();
     _focusRepo = sl<FocusRepository>();
     _plannerRepo = sl<PlannerRepository>();
+    _lastActiveSession = _controller.snapshot.hasActiveSession;
 
     if (widget.initialMode == 'customOwn') {
       _selectedMode = FocusMode.customOwn;
@@ -95,7 +97,7 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
       _customMinutes = mins;
     }
 
-    _controller.addListener(_onStateUpdated);
+    _controller.addListener(_onTimerTick);
     _alarm.isRingingNotifier.addListener(_onStateUpdated);
     _prefs.addListener(_onStateUpdated);
     if (sl.isRegistered<SyncManager>()) {
@@ -135,6 +137,18 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
     }
   }
 
+  void _onTimerTick() {
+    if (!mounted) return;
+    final activeNow = _controller.snapshot.hasActiveSession;
+    if (activeNow != _lastActiveSession) {
+      _lastActiveSession = activeNow;
+      _reloadData();
+    } else {
+      // Avoid expensive Hive reloads on every 1-second timer tick
+      setState(() {});
+    }
+  }
+
   void _onStateUpdated() {
     if (!mounted) return;
     _reloadData();
@@ -164,7 +178,7 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
 
   @override
   void dispose() {
-    _controller.removeListener(_onStateUpdated);
+    _controller.removeListener(_onTimerTick);
     _alarm.isRingingNotifier.removeListener(_onStateUpdated);
     _prefs.removeListener(_onStateUpdated);
     if (sl.isRegistered<SyncManager>()) {
@@ -339,6 +353,58 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
           MediaQuery.sizeOf(context).width < 800 ? 64 : 32,
         ),
         children: [
+          // #39 Cross-Device Active Focus Session Handoff Banner
+          if (_controller.pendingRemoteHandoff != null) ...[
+            Builder(
+              builder: (_) {
+                final h = _controller.pendingRemoteHandoff!;
+                final title = h['taskTitle']?.toString() ?? 'Focus Session';
+                final plat = h['sourcePlatform']?.toString() ?? 'Other Device';
+                final secs = (h['displaySeconds'] as num?)?.toInt() ?? 0;
+                final mm = (secs ~/ 60).toString().padLeft(2, '0');
+                final ss = (secs % 60).toString().padLeft(2, '0');
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: CalmCard(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    borderColor: const Color(0xFF38BDF8).withValues(alpha: 0.45),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.phonelink_rounded, size: 20, color: Color(0xFF38BDF8)),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Active Session on $plat ($mm:$ss)',
+                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+                              ),
+                              Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 11.5, color: Colors.grey),
+                              ),
+                            ],
+                          ),
+                        ),
+                        ElevatedButton(
+                          onPressed: () => _controller.adoptRemoteHandoff(h),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF38BDF8),
+                            foregroundColor: Colors.black,
+                          ),
+                          child: const Text('Resume Here', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+
           // 1. Gamified Mastery Passport Card
           _buildGamificationPassport(isDark, primaryColor),
           const SizedBox(height: 16),
@@ -433,15 +499,17 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                     ),
                   ],
                 ),
-                FocusReactorDial(
-                  progress: isSessionActive ? snap.progress : 0.0,
-                  formattedTime: _formatClock(activeDisplaySecs),
-                  phaseLabel: phaseLabel,
-                  subLabel: subLabel,
-                  isRunning: isSessionActive && snap.isRunning,
-                  isBreak: snap.isBreakPhase,
-                  isOpenFlow: snap.subMode == FocusSubMode.openFlowStopwatch,
-                  accentColor: dialAccent,
+                RepaintBoundary(
+                  child: FocusReactorDial(
+                    progress: isSessionActive ? snap.progress : 0.0,
+                    formattedTime: _formatClock(activeDisplaySecs),
+                    phaseLabel: phaseLabel,
+                    subLabel: subLabel,
+                    isRunning: isSessionActive && snap.isRunning,
+                    isBreak: snap.isBreakPhase,
+                    isOpenFlow: snap.subMode == FocusSubMode.openFlowStopwatch,
+                    accentColor: dialAccent,
+                  ),
                 ),
                 const SizedBox(height: 12),
 
@@ -813,23 +881,23 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Expanded(
-                          child: Text(
-                            'LEVEL ${rank.level} • ${rank.rankTitle.toUpperCase()}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 1.0,
-                              color: primaryColor,
-                            ),
+                        Text(
+                          'LEVEL ${rank.level} • ${rank.rankTitle.toUpperCase()}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.0,
+                            color: primaryColor,
                           ),
                         ),
-                        if (combo.multiplier > 1.0) ...[
-                          const SizedBox(width: 6),
+                        if (combo.multiplier > 1.0)
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                             decoration: BoxDecoration(
@@ -848,7 +916,6 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                               ),
                             ),
                           ),
-                        ],
                       ],
                     ),
                     const SizedBox(height: 2),
@@ -1267,8 +1334,9 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
           const SizedBox(height: 12),
           SizedBox(
             height: 120,
-            child: BarChart(
-              BarChartData(
+            child: RepaintBoundary(
+              child: BarChart(
+                BarChartData(
                 maxY: maxDayMins.toDouble(),
                 barTouchData: BarTouchData(
                   touchTooltipData: BarTouchTooltipData(
@@ -1317,6 +1385,7 @@ class _FocusCentreScreenState extends State<FocusCentreScreen> {
                     ],
                   );
                 }),
+              ),
               ),
             ),
           ),

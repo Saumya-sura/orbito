@@ -1,4 +1,3 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -627,18 +626,25 @@ class _FloatingCapsuleNavBar extends StatelessWidget {
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(28),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(
-              sigmaX: p.usesGlass ? 16 : 6,
-              sigmaY: p.usesGlass ? 16 : 6,
-            ),
+        child: RepaintBoundary(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(28),
             child: Container(
               height: 62,
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
               decoration: BoxDecoration(
-                color: barBg,
+                color: barBg.withValues(alpha: spec.isDark ? 0.94 : 0.96),
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color.alphaBlend(
+                      p.specularRim.withValues(alpha: spec.isDark ? 0.10 : 0.35),
+                      p.surface.withValues(alpha: spec.isDark ? 0.94 : 0.96),
+                    ),
+                    p.surface.withValues(alpha: spec.isDark ? 0.96 : 0.98),
+                  ],
+                ),
                 borderRadius: BorderRadius.circular(28),
                 border: Border.all(
                   color: spec.isDark ? p.specularRim : p.border,
@@ -647,9 +653,9 @@ class _FloatingCapsuleNavBar extends StatelessWidget {
                 boxShadow: [
                   BoxShadow(
                     color: spec.isDark
-                        ? Colors.black.withValues(alpha: 0.45)
+                        ? Colors.black.withValues(alpha: 0.42)
                         : p.primary.withValues(alpha: 0.10),
-                    blurRadius: 20,
+                    blurRadius: 18,
                     offset: const Offset(0, 6),
                   ),
                 ],

@@ -47,6 +47,12 @@ class AppPreferencesController extends ChangeNotifier {
   double _weekendCapacityHours = 2.5;
   bool _weekendRechargeMode = true;
   String _syncConflictStrategy = 'last_write_wins';
+  String _uiDensity = 'cozy'; // 'cozy' | 'compact' (#66)
+  bool _vacationModeEnabled = false; // #21 Pause / Vacation shield
+  String? _vacationStartDate; // yyyy-MM-dd
+  String? _vacationEndDate; // yyyy-MM-dd
+  bool _webPushEnabled = false; // #53 Web Push Notifications
+  Map<String, dynamic>? _activeFocusHandoff; // #39 Cross-device Focus Handoff
 
   /// Optional cloud push hook wired by service locator / SyncManager
   VoidCallback? onCloudPreferencesChanged;
@@ -73,6 +79,27 @@ class AppPreferencesController extends ChangeNotifier {
   double get weekendCapacityHours => _weekendCapacityHours;
   bool get weekendRechargeMode => _weekendRechargeMode;
   String get syncConflictStrategy => _syncConflictStrategy;
+  String get uiDensity => _uiDensity;
+  bool get isCompactDensity => _uiDensity == 'compact';
+  bool get vacationModeEnabled => _vacationModeEnabled;
+  String? get vacationStartDate => _vacationStartDate;
+  String? get vacationEndDate => _vacationEndDate;
+  bool get webPushEnabled => _webPushEnabled;
+  Map<String, dynamic>? get activeFocusHandoff => _activeFocusHandoff;
+
+  /// Returns true if [date] falls within an active Vacation / Pause Streak Shield (#21).
+  bool isDateInVacation([DateTime? date]) {
+    if (!_vacationModeEnabled ||
+        _vacationStartDate == null ||
+        _vacationEndDate == null) {
+      return false;
+    }
+    final dt = date ?? DateTime.now();
+    final key =
+        '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+    return key.compareTo(_vacationStartDate!) >= 0 &&
+        key.compareTo(_vacationEndDate!) <= 0;
+  }
 
   /// Effective sustainable daily capacity hours accounting for Mon-Fri Focus vs Sat-Sun Recharge profile.
   double effectiveDailyCapacityHours([DateTime? now]) {
@@ -129,6 +156,19 @@ class AppPreferencesController extends ChangeNotifier {
     _syncConflictStrategy =
         s.getPreference('sync_conflict_strategy', defaultValue: 'last_write_wins')?.toString() ??
             'last_write_wins';
+    _uiDensity =
+        s.getPreference('ui_density', defaultValue: 'cozy')?.toString() == 'compact'
+            ? 'compact'
+            : 'cozy';
+    _vacationModeEnabled =
+        s.getPreference('vacation_mode_enabled', defaultValue: false) == true;
+    _vacationStartDate = s.getPreference('vacation_start_date')?.toString();
+    _vacationEndDate = s.getPreference('vacation_end_date')?.toString();
+    _webPushEnabled =
+        s.getPreference('web_push_enabled', defaultValue: false) == true;
+    final rawHandoff = s.getPreference('active_focus_handoff');
+    _activeFocusHandoff =
+        rawHandoff is Map ? Map<String, dynamic>.from(rawHandoff) : null;
 
     OsReminderService.syncDailyRitualReminders(
       morning: _morningStartupTime,
@@ -172,6 +212,12 @@ class AppPreferencesController extends ChangeNotifier {
     _weekendCapacityHours = 2.5;
     _weekendRechargeMode = true;
     _syncConflictStrategy = 'last_write_wins';
+    _uiDensity = 'cozy';
+    _vacationModeEnabled = false;
+    _vacationStartDate = null;
+    _vacationEndDate = null;
+    _webPushEnabled = false;
+    _activeFocusHandoff = null;
 
     await Future.wait([
       _storage?.removePreference('display_name') ?? Future.value(),
@@ -186,6 +232,16 @@ class AppPreferencesController extends ChangeNotifier {
       _storage?.removePreference('custom_focus_rhyme') ?? Future.value(),
       _storage?.removePreference('auto_start_break_after_alarm') ?? Future.value(),
       _storage?.removePreference('enable_notifications') ?? Future.value(),
+      _storage?.removePreference('weekday_capacity_hours') ?? Future.value(),
+      _storage?.removePreference('weekend_capacity_hours') ?? Future.value(),
+      _storage?.removePreference('weekend_recharge_mode') ?? Future.value(),
+      _storage?.removePreference('sync_conflict_strategy') ?? Future.value(),
+      _storage?.removePreference('ui_density') ?? Future.value(),
+      _storage?.removePreference('vacation_mode_enabled') ?? Future.value(),
+      _storage?.removePreference('vacation_start_date') ?? Future.value(),
+      _storage?.removePreference('vacation_end_date') ?? Future.value(),
+      _storage?.removePreference('web_push_enabled') ?? Future.value(),
+      _storage?.removePreference('active_focus_handoff') ?? Future.value(),
     ]);
 
     OsReminderService.syncDailyRitualReminders(
@@ -286,10 +342,59 @@ class AppPreferencesController extends ChangeNotifier {
     if (notifyCloud) onCloudPreferencesChanged?.call();
   }
 
+  Future<void> setUiDensity(String density, {bool notifyCloud = true}) async {
+    _uiDensity = density == 'compact' ? 'compact' : 'cozy';
+    await _storage?.setPreference('ui_density', _uiDensity);
+    notifyListeners();
+    if (notifyCloud) onCloudPreferencesChanged?.call();
+  }
+
+  Future<void> setVacationMode({
+    required bool enabled,
+    String? startDate,
+    String? endDate,
+    bool notifyCloud = true,
+  }) async {
+    _vacationModeEnabled = enabled;
+    if (startDate != null) _vacationStartDate = startDate;
+    if (endDate != null) _vacationEndDate = endDate;
+    await _storage?.setPreference('vacation_mode_enabled', _vacationModeEnabled);
+    if (_vacationStartDate != null) {
+      await _storage?.setPreference('vacation_start_date', _vacationStartDate);
+    }
+    if (_vacationEndDate != null) {
+      await _storage?.setPreference('vacation_end_date', _vacationEndDate);
+    }
+    notifyListeners();
+    if (notifyCloud) onCloudPreferencesChanged?.call();
+  }
+
+  Future<void> setWebPushEnabled(bool enabled, {bool notifyCloud = true}) async {
+    _webPushEnabled = enabled;
+    await _storage?.setPreference('web_push_enabled', _webPushEnabled);
+    notifyListeners();
+    if (notifyCloud) onCloudPreferencesChanged?.call();
+  }
+
+  Future<void> setActiveFocusHandoff(
+    Map<String, dynamic>? handoff, {
+    bool notifyCloud = true,
+  }) async {
+    _activeFocusHandoff = handoff;
+    if (handoff == null) {
+      await _storage?.removePreference('active_focus_handoff');
+    } else {
+      await _storage?.setPreference('active_focus_handoff', handoff);
+    }
+    notifyListeners();
+    if (notifyCloud) onCloudPreferencesChanged?.call();
+  }
+
   Future<void> setDayProfileConfiguration({
     double? weekdayHours,
     double? weekendHours,
     bool? weekendRechargeMode,
+    bool notifyCloud = true,
   }) async {
     if (weekdayHours != null) {
       _weekdayCapacityHours = weekdayHours.clamp(1.0, 12.0);
@@ -304,12 +409,14 @@ class AppPreferencesController extends ChangeNotifier {
       await _storage?.setPreference('weekend_recharge_mode', _weekendRechargeMode);
     }
     notifyListeners();
+    if (notifyCloud) onCloudPreferencesChanged?.call();
   }
 
-  Future<void> setSyncConflictStrategy(String strategy) async {
+  Future<void> setSyncConflictStrategy(String strategy, {bool notifyCloud = true}) async {
     _syncConflictStrategy = strategy == 'keep_local' ? 'keep_local' : 'last_write_wins';
     await _storage?.setPreference('sync_conflict_strategy', _syncConflictStrategy);
     notifyListeners();
+    if (notifyCloud) onCloudPreferencesChanged?.call();
   }
 
   /// Applies cloud-pulled user preferences without re-triggering an upload loop.
@@ -367,6 +474,57 @@ class AppPreferencesController extends ChangeNotifier {
       _hasCompletedOnboarding = row['onboarding_completed'] == true;
       await _storage?.setPreference('onboarding_completed', _hasCompletedOnboarding);
     }
+    if (row['weekday_capacity_hours'] != null) {
+      _weekdayCapacityHours =
+          ((row['weekday_capacity_hours'] as num?)?.toDouble() ?? _weekdayCapacityHours)
+              .clamp(1.0, 12.0);
+      await _storage?.setPreference('weekday_capacity_hours', _weekdayCapacityHours);
+    }
+    if (row['weekend_capacity_hours'] != null) {
+      _weekendCapacityHours =
+          ((row['weekend_capacity_hours'] as num?)?.toDouble() ?? _weekendCapacityHours)
+              .clamp(0.5, 10.0);
+      await _storage?.setPreference('weekend_capacity_hours', _weekendCapacityHours);
+    }
+    if (row['weekend_recharge_mode'] != null) {
+      _weekendRechargeMode = row['weekend_recharge_mode'] == true;
+      await _storage?.setPreference('weekend_recharge_mode', _weekendRechargeMode);
+    }
+    if (row['sync_conflict_strategy'] != null) {
+      _syncConflictStrategy = row['sync_conflict_strategy'].toString() == 'keep_local'
+          ? 'keep_local'
+          : 'last_write_wins';
+      await _storage?.setPreference('sync_conflict_strategy', _syncConflictStrategy);
+    }
+    if (row['ui_density'] != null) {
+      _uiDensity = row['ui_density'].toString() == 'compact' ? 'compact' : 'cozy';
+      await _storage?.setPreference('ui_density', _uiDensity);
+    }
+    if (row['vacation_mode_enabled'] != null) {
+      _vacationModeEnabled = row['vacation_mode_enabled'] == true;
+      await _storage?.setPreference('vacation_mode_enabled', _vacationModeEnabled);
+    }
+    if (row['vacation_start_date'] != null) {
+      _vacationStartDate = row['vacation_start_date'].toString();
+      await _storage?.setPreference('vacation_start_date', _vacationStartDate);
+    }
+    if (row['vacation_end_date'] != null) {
+      _vacationEndDate = row['vacation_end_date'].toString();
+      await _storage?.setPreference('vacation_end_date', _vacationEndDate);
+    }
+    if (row['web_push_enabled'] != null) {
+      _webPushEnabled = row['web_push_enabled'] == true;
+      await _storage?.setPreference('web_push_enabled', _webPushEnabled);
+    }
+    if (row.containsKey('active_focus_handoff')) {
+      final rawH = row['active_focus_handoff'];
+      _activeFocusHandoff = rawH is Map ? Map<String, dynamic>.from(rawH) : null;
+      if (_activeFocusHandoff == null) {
+        await _storage?.removePreference('active_focus_handoff');
+      } else {
+        await _storage?.setPreference('active_focus_handoff', _activeFocusHandoff);
+      }
+    }
     notifyListeners();
   }
 
@@ -384,6 +542,16 @@ class AppPreferencesController extends ChangeNotifier {
       'auto_start_break_after_alarm': _autoStartBreakOnDismiss,
       'enable_notifications': _enableNotifications,
       'onboarding_completed': _hasCompletedOnboarding,
+      'weekday_capacity_hours': _weekdayCapacityHours,
+      'weekend_capacity_hours': _weekendCapacityHours,
+      'weekend_recharge_mode': _weekendRechargeMode,
+      'sync_conflict_strategy': _syncConflictStrategy,
+      'ui_density': _uiDensity,
+      'vacation_mode_enabled': _vacationModeEnabled,
+      'vacation_start_date': _vacationStartDate,
+      'vacation_end_date': _vacationEndDate,
+      'web_push_enabled': _webPushEnabled,
+      'active_focus_handoff': _activeFocusHandoff,
     };
   }
 

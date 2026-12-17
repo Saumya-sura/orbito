@@ -14,6 +14,8 @@ class LocalStorageService {
   static const String focusSessionsBoxName = 'orbito_focus_sessions';
   static const String syncQueueBoxName = 'orbito_sync_queue';
   static const String preferencesBoxName = 'orbito_preferences';
+  static const String vaultFilesBoxName = 'orbito_vault_files';
+  static const String vaultBlobsBoxName = 'orbito_vault_blobs';
 
   late Box<Map> _habitsBox;
   late Box<Map> _completionsBox;
@@ -26,6 +28,8 @@ class LocalStorageService {
   late Box<Map> _focusSessionsBox;
   late Box<Map> _syncQueueBox;
   late Box _preferencesBox;
+  late Box<Map> _vaultFilesBox;
+  late Box<String> _vaultBlobsBox;
 
   final Map<String, ({Future<void> future, Zone zone})> _writeLocks = {};
 
@@ -110,6 +114,8 @@ class LocalStorageService {
     _focusSessionsBox = await Hive.openBox<Map>(focusSessionsBoxName);
     _syncQueueBox = await Hive.openBox<Map>(syncQueueBoxName);
     _preferencesBox = await Hive.openBox(preferencesBoxName);
+    _vaultFilesBox = await Hive.openBox<Map>(vaultFilesBoxName);
+    _vaultBlobsBox = await Hive.openBox<String>(vaultBlobsBoxName);
 
     // Self-heal legacy completion entries missing `id` so reload never crashes.
     final staleKeys = <dynamic, Map<String, dynamic>>{};
@@ -148,6 +154,8 @@ class LocalStorageService {
         if (_focusSessionsBox.isOpen) _focusSessionsBox.close(),
         if (_syncQueueBox.isOpen) _syncQueueBox.close(),
         if (_preferencesBox.isOpen) _preferencesBox.close(),
+        if (_vaultFilesBox.isOpen) _vaultFilesBox.close(),
+        if (_vaultBlobsBox.isOpen) _vaultBlobsBox.close(),
       ]);
       _habitsBox = await Hive.openBox<Map>(habitsBoxName);
       _completionsBox = await Hive.openBox<Map>(completionsBoxName);
@@ -160,6 +168,8 @@ class LocalStorageService {
       _focusSessionsBox = await Hive.openBox<Map>(focusSessionsBoxName);
       _syncQueueBox = await Hive.openBox<Map>(syncQueueBoxName);
       _preferencesBox = await Hive.openBox(preferencesBoxName);
+      _vaultFilesBox = await Hive.openBox<Map>(vaultFilesBoxName);
+      _vaultBlobsBox = await Hive.openBox<String>(vaultBlobsBoxName);
     } catch (e) {
       debugPrint('LocalStorageService reloadFromDisk warning: $e');
     }
@@ -504,6 +514,42 @@ class LocalStorageService {
     await setPreference(_dayBlueprintsPrefKey, list);
   }
 
+  // --- Secure Document & PDF Vault ---
+  List<Map<String, dynamic>> getAllVaultFiles() {
+    return _readBoxMaps(_vaultFilesBox);
+  }
+
+  Map<String, dynamic>? getVaultFileById(String id) {
+    return _safeMap(_vaultFilesBox.get(id));
+  }
+
+  Future<void> saveVaultFile(String id, Map<String, dynamic> data) {
+    return _serializedWrite(
+      vaultFilesBoxName,
+      () => _vaultFilesBox.put(id, Map<String, dynamic>.from(data)),
+    );
+  }
+
+  Future<void> deleteVaultFile(String id) async {
+    await _serializedWrite(vaultFilesBoxName, () => _vaultFilesBox.delete(id));
+    await deleteVaultBlob(id);
+  }
+
+  String? getVaultBlobBase64(String fileId) {
+    return _vaultBlobsBox.get(fileId);
+  }
+
+  Future<void> saveVaultBlobBase64(String fileId, String b64) {
+    return _serializedWrite(
+      vaultBlobsBoxName,
+      () => _vaultBlobsBox.put(fileId, b64),
+    );
+  }
+
+  Future<void> deleteVaultBlob(String fileId) {
+    return _serializedWrite(vaultBlobsBoxName, () => _vaultBlobsBox.delete(fileId));
+  }
+
   /// Clears all account-owned entities & pending queue for strict multi-account isolation
   Future<void> clearAllUserData() async {
     await Future.wait([
@@ -516,6 +562,8 @@ class LocalStorageService {
       _serializedWrite(routinesBoxName, () => _routinesBox.clear()),
       _serializedWrite(aiReportsBoxName, () => _aiReportsBox.clear()),
       _serializedWrite(focusSessionsBoxName, () => _focusSessionsBox.clear()),
+      _serializedWrite(vaultFilesBoxName, () => _vaultFilesBox.clear()),
+      _serializedWrite(vaultBlobsBoxName, () => _vaultBlobsBox.clear()),
       _serializedWrite(syncQueueBoxName, () => _syncQueueBox.clear()),
       _serializedWrite(preferencesBoxName, () async {
         await _preferencesBox.delete('last_synced_at');

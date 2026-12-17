@@ -19,6 +19,7 @@ import 'package:orbito/features/habits/domain/models/habit_completion.dart';
 import 'package:orbito/features/habits/domain/services/streak_calculator.dart';
 import 'package:orbito/features/knowledge_base/domain/models/note.dart';
 import 'package:orbito/features/planner/domain/models/task_item.dart';
+import 'package:orbito/features/progress/domain/services/progress_tracker_engine.dart';
 import 'package:orbito/shared/models/common_enums.dart';
 import 'package:uuid/uuid.dart';
 
@@ -56,6 +57,16 @@ class HomeWidgetService {
   static const String quickCaptureWidgetProvider =
       'OrbitoQuickCaptureWidgetProvider';
   static const String readinessWidgetProvider = 'OrbitoReadinessWidgetProvider';
+  static const String momentumWidgetProvider = 'OrbitoMomentumWidgetProvider';
+  static const String radarWidgetProvider = 'OrbitoRadarWidgetProvider';
+  static const String goalBurnupWidgetProvider =
+      'OrbitoGoalBurnupWidgetProvider';
+  static const String workloadWidgetProvider = 'OrbitoWorkloadWidgetProvider';
+  static const String dayFlowWidgetProvider = 'OrbitoDayFlowWidgetProvider';
+  static const String orbitRingsWidgetProvider =
+      'OrbitoOrbitRingsWidgetProvider';
+  static const String progressHubWidgetProvider =
+      'OrbitoProgressHubWidgetProvider';
 
   /// Emits repeated in-app launch actions (`capture`, `voice_capture`).
   static final ValueNotifier<({String action, int seq})?>
@@ -131,6 +142,55 @@ class HomeWidgetService {
       subtitle: 'Surfaces stale saved links with estimated reading time',
       cellSizeLabel: '4×2',
     ),
+    AndroidWidgetCatalogItem(
+      providerName: progressHubWidgetProvider,
+      title: 'Progress #7: Orbital Progress Hub',
+      subtitle: 'All-in-One Concentric Rings, 14D Momentum Curve & KPIs',
+      cellSizeLabel: '4×2',
+      isInteractiveBackground: true,
+    ),
+    AndroidWidgetCatalogItem(
+      providerName: orbitRingsWidgetProvider,
+      title: 'Progress #6: Orbit Rings & 7D Streak',
+      subtitle: 'Daily Focus, Habits & Priority rings + 7-day closure strip',
+      cellSizeLabel: '4×2',
+      isInteractiveBackground: true,
+    ),
+    AndroidWidgetCatalogItem(
+      providerName: momentumWidgetProvider,
+      title: 'Progress #1: 30D Momentum Curve',
+      subtitle: 'Smooth 30-day area trend line across Focus, Habits & Tasks',
+      cellSizeLabel: '4×2',
+      isInteractiveBackground: true,
+    ),
+    AndroidWidgetCatalogItem(
+      providerName: radarWidgetProvider,
+      title: 'Progress #2: Life Balance Radar',
+      subtitle: '6-axis spider chart comparing This Week vs. Last Week',
+      cellSizeLabel: '4×2',
+      isInteractiveBackground: true,
+    ),
+    AndroidWidgetCatalogItem(
+      providerName: goalBurnupWidgetProvider,
+      title: 'Progress #3: Goal Pace Burnup',
+      subtitle: 'Ideal diagonal vs. Actual goal milestones trajectory',
+      cellSizeLabel: '4×2',
+      isInteractiveBackground: true,
+    ),
+    AndroidWidgetCatalogItem(
+      providerName: workloadWidgetProvider,
+      title: 'Progress #4: Planned vs. Done Bars',
+      subtitle: 'Weekly planned estimate vs. completed minutes & overload',
+      cellSizeLabel: '4×2',
+      isInteractiveBackground: true,
+    ),
+    AndroidWidgetCatalogItem(
+      providerName: dayFlowWidgetProvider,
+      title: 'Progress #5: Day-Flow Energy',
+      subtitle: '14D stacked stream across Morning, Afternoon, Evening & Night',
+      cellSizeLabel: '4×2',
+      isInteractiveBackground: true,
+    ),
   ];
 
   static const MethodChannel _widgetLinksChannel = MethodChannel(
@@ -149,6 +209,30 @@ class HomeWidgetService {
       final ok = await _widgetLinksChannel.invokeMethod<bool>(
         'requestPinWidgetSafe',
         {'providerName': providerName},
+      );
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// #25 Requests Android Launcher to pin an individual quick-action shortcut on the home screen.
+  static Future<bool> requestPinLauncherShortcut({
+    required String shortcutId,
+    required String label,
+    required String routeUri,
+  }) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return false;
+    }
+    try {
+      final ok = await _widgetLinksChannel.invokeMethod<bool>(
+        'requestPinShortcutSafe',
+        {
+          'shortcutId': shortcutId,
+          'label': label,
+          'routeUri': routeUri,
+        },
       );
       return ok == true;
     } catch (_) {
@@ -198,10 +282,15 @@ class HomeWidgetService {
       return '/insights?action=worklog';
     }
 
+    if (host == 'share' || path == '/share') {
+      final qp = Map<String, String>.from(uri.queryParameters);
+      return Uri(path: '/share', queryParameters: qp).toString();
+    }
+
     if (host == 'insights' || path == '/insights') {
-      final act = uri.queryParameters['action'];
-      if (act != null && act.isNotEmpty) {
-        return Uri(path: '/insights', queryParameters: {'action': act}).toString();
+      final qp = Map<String, String>.from(uri.queryParameters);
+      if (qp.isNotEmpty) {
+        return Uri(path: '/insights', queryParameters: qp).toString();
       }
       return '/insights';
     }
@@ -1333,6 +1422,62 @@ class HomeWidgetService {
         breakdownText:
             'Tasks $doneTasks/${tasks.length} • Habits $doneHabits/${activeHabits.length} • Focus ${focusSummary.today.formattedDuration}',
       );
+
+      // All 7 Progress Tracker Home-Screen Widgets
+      await updateProgressTrackerWidgets(
+        tasks: tasks,
+        habits: habits,
+        completions: allCompletions,
+        focusSessions: focusSessions,
+        goals: goals,
+        notes: notes,
+        routineRecords: storage.getAllRoutineRecords(),
+      );
+    } catch (_) {}
+  }
+
+  /// Computes fresh telemetry once and pushes all 7 Progress Tracker widget payloads.
+  static Future<void> updateProgressTrackerWidgets({
+    required List<TaskItem> tasks,
+    required List<Habit> habits,
+    required List<HabitCompletion> completions,
+    required List<FocusSession> focusSessions,
+    required List<Goal> goals,
+    required List<Note> notes,
+    List<Map<String, dynamic>> routineRecords = const [],
+    int? dailyFocusQuotaMinutes,
+  }) async {
+    if (kIsWeb) return;
+    try {
+      final snapshot = ProgressTrackerEngine.compute(
+        tasks: tasks,
+        habits: habits,
+        completions: completions,
+        focusSessions: focusSessions,
+        goals: goals,
+        notes: notes,
+        routineRecords: routineRecords,
+        dailyFocusQuotaMinutes:
+            dailyFocusQuotaMinutes ??
+            AppPreferencesController().dailyFocusQuotaMinutes,
+      );
+      final payloads = ProgressTrackerEngine.encodeWidgetPayloads(snapshot);
+      for (final entry in payloads.entries) {
+        await HomeWidget.saveWidgetData<String>(entry.key, entry.value);
+      }
+
+      const providers = <String>[
+        momentumWidgetProvider,
+        radarWidgetProvider,
+        goalBurnupWidgetProvider,
+        workloadWidgetProvider,
+        dayFlowWidgetProvider,
+        orbitRingsWidgetProvider,
+        progressHubWidgetProvider,
+      ];
+      for (final provider in providers) {
+        await HomeWidget.updateWidget(name: provider);
+      }
     } catch (_) {}
   }
 }

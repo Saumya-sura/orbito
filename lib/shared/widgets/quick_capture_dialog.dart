@@ -17,8 +17,17 @@ import 'day_part_badge.dart';
 
 class QuickCaptureDialog extends StatefulWidget {
   final DayPart? initialDayPart;
+  final String? initialUrl;
+  final String? initialTitle;
+  final int initialTabIndex;
 
-  const QuickCaptureDialog({super.key, this.initialDayPart});
+  const QuickCaptureDialog({
+    super.key,
+    this.initialDayPart,
+    this.initialUrl,
+    this.initialTitle,
+    this.initialTabIndex = 0,
+  });
 
   @override
   State<QuickCaptureDialog> createState() => _QuickCaptureDialogState();
@@ -53,9 +62,23 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    final startIdx = (widget.initialUrl != null && widget.initialUrl!.trim().isNotEmpty)
+        ? 2
+        : widget.initialTabIndex.clamp(0, 2);
+    _tabController = TabController(length: 3, vsync: this, initialIndex: startIdx);
     if (widget.initialDayPart != null) {
       _selectedDayPart = widget.initialDayPart!;
+    }
+    if (widget.initialUrl != null && widget.initialUrl!.trim().isNotEmpty) {
+      final cleanUrl = widget.initialUrl!.trim();
+      _linkUrlController.text = cleanUrl;
+      _noteContentController.text = cleanUrl;
+    }
+    if (widget.initialTitle != null && widget.initialTitle!.trim().isNotEmpty) {
+      final cleanTitle = widget.initialTitle!.trim();
+      _linkTitleController.text = cleanTitle;
+      _taskTitleController.text = cleanTitle;
+      _noteTitleController.text = cleanTitle;
     }
     if (sl.isRegistered<GoalRepository>()) {
       _activeGoals = sl<GoalRepository>()

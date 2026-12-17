@@ -367,7 +367,12 @@ void main() {
 
     await tester.scrollUntilVisible(find.text('Add Home Widget'), 300);
     await tester.pump();
-    expect(find.text('Android Home-Screen Widgets (9)'), findsOneWidget);
+    expect(
+      find.text(
+        'Android Home-Screen Widgets (${HomeWidgetService.androidWidgetCatalog.length})',
+      ),
+      findsOneWidget,
+    );
 
     await tester.tap(find.text('Add Home Widget'));
     await tester.pumpAndSettle();
@@ -713,7 +718,7 @@ void main() {
     expect(find.text('Sign In & Sync'), findsOneWidget);
   });
 
-  testWidgets('AndroidWidgetPreviewCard renders all 9 widgets cleanly at 360px & routes widget deep links',
+  testWidgets('AndroidWidgetPreviewCard renders all widgets cleanly at 360px & routes widget deep links',
       (tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
@@ -760,7 +765,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.byType(AndroidWidgetPreviewCard), findsNWidgets(9));
+    expect(
+      find.byType(AndroidWidgetPreviewCard),
+      findsNWidgets(HomeWidgetService.androidWidgetCatalog.length),
+    );
     expect(find.text('+ Capture Task / Thought'), findsOneWidget);
   });
 

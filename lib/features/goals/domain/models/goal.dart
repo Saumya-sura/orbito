@@ -57,6 +57,10 @@ class Goal extends Equatable {
   final Priority priority;
   final GoalStatus status;
   final int progressPercentage;
+  final double currentValue;
+  final double? targetValue;
+  final String targetUnit;
+  final List<String> checkInDates;
   final List<GoalMilestone> milestones;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -71,10 +75,16 @@ class Goal extends Equatable {
     this.priority = Priority.medium,
     this.status = GoalStatus.active,
     this.progressPercentage = 0,
+    this.currentValue = 0,
+    this.targetValue,
+    this.targetUnit = '',
+    this.checkInDates = const [],
     this.milestones = const [],
     required this.createdAt,
     required this.updatedAt,
   });
+
+  bool get hasNumericTarget => targetValue != null && targetValue! > 0;
 
   int get totalSpanDays {
     final start = DateTime(createdAt.year, createdAt.month, createdAt.day);
@@ -84,20 +94,27 @@ class Goal extends Equatable {
   }
 
   int calculateEffectiveProgress() {
+    if (status == GoalStatus.completed) return 100;
     if (milestones.isNotEmpty) {
       final completed = milestones.where((m) => m.isCompleted).length;
-      return ((completed / milestones.length) * 100).toInt();
+      return ((completed / milestones.length) * 100).round().clamp(0, 100);
     }
-    return progressPercentage;
+    if (hasNumericTarget) {
+      return ((currentValue / targetValue!) * 100).round().clamp(0, 100);
+    }
+    return progressPercentage.clamp(0, 100);
   }
 
-  GoalPaceForecast computePaceForecast({DateTime? referenceDate}) {
+  GoalPaceForecast computePaceForecast({
+    DateTime? referenceDate,
+    int? overrideActualProgress,
+  }) {
     final now = referenceDate ?? DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final start = DateTime(createdAt.year, createdAt.month, createdAt.day);
     final target = DateTime(targetDate.year, targetDate.month, targetDate.day);
 
-    final actual = calculateEffectiveProgress().clamp(0, 100);
+    final actual = (overrideActualProgress ?? calculateEffectiveProgress()).clamp(0, 100);
     final remainingMilestones =
         milestones.where((m) => !m.isCompleted).length;
     final daysRemaining = target.difference(today).inDays;
@@ -202,6 +219,10 @@ class Goal extends Equatable {
       'priority': priority.name,
       'status': status.name,
       'progress_percentage': calculateEffectiveProgress(),
+      'current_value': currentValue,
+      'target_value': targetValue,
+      'target_unit': targetUnit,
+      'check_in_dates': checkInDates,
       'milestones': milestones.map((m) => m.toMap()).toList(),
       'created_at': createdAt.toIso8601String(),
       'updated_at': updatedAt.toIso8601String(),
@@ -219,6 +240,14 @@ class Goal extends Equatable {
       priority: Priority.fromString(map['priority']?.toString()),
       status: GoalStatus.fromString(map['status']?.toString()),
       progressPercentage: (map['progress_percentage'] as num?)?.toInt() ?? 0,
+      currentValue: (map['current_value'] as num?)?.toDouble() ?? 0,
+      targetValue: (map['target_value'] as num?)?.toDouble(),
+      targetUnit: map['target_unit']?.toString() ?? '',
+      checkInDates: (map['check_in_dates'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .where((e) => e.isNotEmpty)
+              .toList() ??
+          const [],
       milestones: (map['milestones'] as List<dynamic>?)
               ?.whereType<Map>()
               .map((m) => GoalMilestone.fromMap(Map<String, dynamic>.from(m)))
@@ -238,6 +267,11 @@ class Goal extends Equatable {
     Priority? priority,
     GoalStatus? status,
     int? progressPercentage,
+    double? currentValue,
+    double? targetValue,
+    bool clearTargetValue = false,
+    String? targetUnit,
+    List<String>? checkInDates,
     List<GoalMilestone>? milestones,
     DateTime? updatedAt,
   }) {
@@ -251,6 +285,10 @@ class Goal extends Equatable {
       priority: priority ?? this.priority,
       status: status ?? this.status,
       progressPercentage: progressPercentage ?? this.progressPercentage,
+      currentValue: currentValue ?? this.currentValue,
+      targetValue: clearTargetValue ? null : (targetValue ?? this.targetValue),
+      targetUnit: targetUnit ?? this.targetUnit,
+      checkInDates: checkInDates ?? this.checkInDates,
       milestones: milestones ?? this.milestones,
       createdAt: createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -268,6 +306,10 @@ class Goal extends Equatable {
         priority,
         status,
         progressPercentage,
+        currentValue,
+        targetValue,
+        targetUnit,
+        checkInDates,
         milestones,
       ];
 }

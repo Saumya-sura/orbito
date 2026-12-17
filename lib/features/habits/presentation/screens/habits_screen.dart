@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/di/service_locator.dart';
+import '../../../../core/services/app_preferences_controller.dart';
 import '../../../../core/sync/sync_manager.dart';
 import '../../../../core/theme/color_palette.dart';
 import '../../../../shared/models/common_enums.dart';
@@ -243,32 +244,33 @@ class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderState
                 ListView(
                   padding: EdgeInsets.fromLTRB(20, 16, 20, listBottomPad),
                   children: [
-                    Container(
+                    CalmCard(
                       padding: const EdgeInsets.all(18),
-                      decoration: BoxDecoration(
-                        color: isDark ? CalmColors.darkSurface : CalmColors.lightSurface,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: isDark ? CalmColors.darkBorder : CalmColors.lightBorder,
-                        ),
-                      ),
+                      elevatedGlow: true,
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'TODAY\'S HABIT COMPLETION',
-                                style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                '${state.totalCompletedToday} of ${state.totalScheduledToday} done',
-                                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                              ),
-                            ],
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'TODAY\'S HABIT COMPLETION',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '${state.totalCompletedToday} of ${state.totalScheduledToday} done',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                                ),
+                              ],
+                            ),
                           ),
+                          const SizedBox(width: 10),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                             decoration: BoxDecoration(
@@ -289,7 +291,83 @@ class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderState
                         ],
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
+
+                    // #21 Planned Pause / Vacation Mode Streak Shield
+                    AnimatedBuilder(
+                      animation: AppPreferencesController(),
+                      builder: (_, _) {
+                        final prefs = AppPreferencesController();
+                        final activeToday = prefs.isDateInVacation(DateTime.now());
+                        return CalmCard(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          borderColor: prefs.vacationModeEnabled
+                              ? const Color(0xFF38BDF8).withValues(alpha: 0.45)
+                              : null,
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.beach_access_rounded,
+                                size: 19,
+                                color: prefs.vacationModeEnabled
+                                    ? const Color(0xFF38BDF8)
+                                    : Colors.grey,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      activeToday
+                                          ? 'Vacation / Pause Shield Active'
+                                          : 'Pause / Vacation Streak Shield',
+                                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                                    ),
+                                    Text(
+                                      prefs.vacationModeEnabled &&
+                                              prefs.vacationStartDate != null &&
+                                              prefs.vacationEndDate != null
+                                          ? '${prefs.vacationStartDate} → ${prefs.vacationEndDate} • Streaks safe'
+                                          : 'Schedule sick days, exams, or travel without breaking streaks',
+                                      style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Switch(
+                                value: prefs.vacationModeEnabled,
+                                activeThumbColor: const Color(0xFF38BDF8),
+                                onChanged: (enabled) async {
+                                  if (!enabled) {
+                                    await prefs.setVacationMode(enabled: false);
+                                    return;
+                                  }
+                                  final range = await showDateRangePicker(
+                                    context: context,
+                                    firstDate: DateTime.now().subtract(const Duration(days: 7)),
+                                    lastDate: DateTime.now().add(const Duration(days: 365)),
+                                    initialDateRange: DateTimeRange(
+                                      start: DateTime.now(),
+                                      end: DateTime.now().add(const Duration(days: 3)),
+                                    ),
+                                  );
+                                  if (range != null) {
+                                    final fmt = DateFormat('yyyy-MM-dd');
+                                    await prefs.setVacationMode(
+                                      enabled: true,
+                                      startDate: fmt.format(range.start),
+                                      endDate: fmt.format(range.end),
+                                    );
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 14),
 
                     // Priority Habit Stack (High / Urgent remaining habits stacked first)
                     ...() {

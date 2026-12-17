@@ -15,6 +15,9 @@ import '../../../habits/domain/services/streak_calculator.dart';
 import '../../../habits/presentation/widgets/calendar_habit_heatmap.dart';
 import '../../../habits/presentation/widgets/habit_period_summary_card.dart';
 import '../../../planner/data/repositories/planner_repository.dart';
+import '../../../progress/domain/models/progress_snapshot.dart';
+import '../../../progress/domain/services/progress_tracker_engine.dart';
+import '../../../progress/presentation/widgets/orbital_progress_hub_section.dart';
 import '../../data/repositories/insights_repository.dart';
 import '../cubit/insights_cubit.dart';
 import '../cubit/insights_state.dart';
@@ -27,22 +30,27 @@ import '../widgets/weekday_consistency_chart.dart';
 
 class InsightsScreen extends StatelessWidget {
   final String? initialAction;
+  final String? initialTab;
 
-  const InsightsScreen({super.key, this.initialAction});
+  const InsightsScreen({super.key, this.initialAction, this.initialTab});
 
   @override
   Widget build(BuildContext context) {
     return BlocProvider(
       create: (_) => InsightsCubit(sl<InsightsRepository>())..loadInsights(),
-      child: _InsightsView(initialAction: initialAction),
+      child: _InsightsView(
+        initialAction: initialAction,
+        initialTab: initialTab,
+      ),
     );
   }
 }
 
 class _InsightsView extends StatefulWidget {
   final String? initialAction;
+  final String? initialTab;
 
-  const _InsightsView({this.initialAction});
+  const _InsightsView({this.initialAction, this.initialTab});
 
   @override
   State<_InsightsView> createState() => _InsightsViewState();
@@ -50,11 +58,18 @@ class _InsightsView extends StatefulWidget {
 
 class _InsightsViewState extends State<_InsightsView> with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  ProgressSnapshot? _progressSnapshot;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    final startIdx = switch (widget.initialTab?.toLowerCase()) {
+      'progress' => 1,
+      'metrics' => 2,
+      _ => 0,
+    };
+    _tabController = TabController(length: 3, vsync: this, initialIndex: startIdx);
+    _reloadProgressSnapshot();
     if (sl.isRegistered<SyncManager>()) {
       sl<SyncManager>().dataRevision.addListener(_onRemoteSync);
     }
@@ -65,8 +80,16 @@ class _InsightsViewState extends State<_InsightsView> with SingleTickerProviderS
     }
   }
 
+  void _reloadProgressSnapshot() {
+    if (!sl.isRegistered<LocalStorageService>()) return;
+    _progressSnapshot = ProgressTrackerEngine.computeFromStorage(
+      sl<LocalStorageService>(),
+    );
+  }
+
   void _onRemoteSync() {
     if (mounted) {
+      setState(_reloadProgressSnapshot);
       context.read<InsightsCubit>().loadInsights();
     }
   }
@@ -102,9 +125,11 @@ class _InsightsViewState extends State<_InsightsView> with SingleTickerProviderS
           controller: _tabController,
           labelColor: primaryColor,
           indicatorColor: primaryColor,
+          labelPadding: const EdgeInsets.symmetric(horizontal: 6),
           tabs: const [
-            Tab(text: 'AI Coach Report'),
-            Tab(text: 'Verified Metrics'),
+            Tab(child: FittedBox(fit: BoxFit.scaleDown, child: Text('AI Coach Report'))),
+            Tab(child: FittedBox(fit: BoxFit.scaleDown, child: Text('Progress Hub (7)'))),
+            Tab(child: FittedBox(fit: BoxFit.scaleDown, child: Text('Verified Metrics'))),
           ],
         ),
         actions: [
@@ -128,7 +153,10 @@ class _InsightsViewState extends State<_InsightsView> with SingleTickerProviderS
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Generate / Refresh Analysis',
-            onPressed: () => context.read<InsightsCubit>().generateNewReport(),
+            onPressed: () {
+              setState(_reloadProgressSnapshot);
+              context.read<InsightsCubit>().generateNewReport();
+            },
           ),
         ],
       ),
@@ -278,7 +306,25 @@ class _InsightsViewState extends State<_InsightsView> with SingleTickerProviderS
                   ],
                 ),
 
-                // Tab 2: Verified Hard Metrics
+                // Tab 2: All 7 Interactive Progress Trackers
+                ListView(
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    16,
+                    20,
+                    MediaQuery.sizeOf(context).width < 800 ? 96 : 32,
+                  ),
+                  children: [
+                    if (_progressSnapshot != null)
+                      OrbitalProgressHubSection(
+                        snapshot: _progressSnapshot!,
+                        defaultExpandAll: true,
+                        onOpenGoals: () => context.go('/planner?tab=goals'),
+                      ),
+                  ],
+                ),
+
+                // Tab 3: Verified Hard Metrics
                 ListView(
                   padding: EdgeInsets.fromLTRB(
                     20,

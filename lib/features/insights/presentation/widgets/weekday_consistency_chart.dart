@@ -28,7 +28,7 @@ class WeekdayConsistencyChart extends StatelessWidget {
       final rate = rates[d] ?? 0.0;
       final isWeekend = d >= 6;
       final barColor = isWeekend && rate < 50
-          ? Colors.amber.withOpacity(0.8)
+          ? Colors.amber.withValues(alpha: 0.8)
           : primaryColor;
 
       barGroups.add(
@@ -59,10 +59,15 @@ class WeekdayConsistencyChart extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                'HABIT CONSISTENCY BY WEEKDAY',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.1),
+              const Expanded(
+                child: Text(
+                  'HABIT CONSISTENCY BY WEEKDAY',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.1),
+                ),
               ),
+              const SizedBox(width: 8),
               Text(
                 '14-Day Baseline',
                 style: TextStyle(fontSize: 11, color: isDark ? CalmColors.darkTextMuted : CalmColors.lightTextMuted),
@@ -72,7 +77,8 @@ class WeekdayConsistencyChart extends StatelessWidget {
           const SizedBox(height: 20),
           SizedBox(
             height: 140,
-            child: BarChart(
+            child: RepaintBoundary(
+              child: BarChart(
               BarChartData(
                 maxY: 100,
                 barTouchData: BarTouchData(
@@ -110,6 +116,7 @@ class WeekdayConsistencyChart extends StatelessWidget {
                 gridData: const FlGridData(show: false),
                 borderData: FlBorderData(show: false),
                 barGroups: barGroups,
+              ),
               ),
             ),
           ),

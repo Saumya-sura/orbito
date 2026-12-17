@@ -189,7 +189,7 @@ class _HabitFormDialogState extends State<HabitFormDialog> {
               const Text('Frequency', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
               const SizedBox(height: 6),
               DropdownButtonFormField<FrequencyType>(
-                value: _frequencyType,
+                initialValue: _frequencyType,
                 isExpanded: true,
                 decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
                 items: FrequencyType.values.map((f) {

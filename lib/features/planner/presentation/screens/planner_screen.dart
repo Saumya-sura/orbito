@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../../../../core/di/service_locator.dart';
 import '../../../../core/services/app_preferences_controller.dart';
 import '../../../../core/services/global_undo_service.dart';
+import '../../../../core/storage/local_storage_service.dart';
 import '../../../../core/sync/sync_manager.dart';
 import '../../../../core/theme/color_palette.dart';
 import '../../../../shared/models/common_enums.dart';
@@ -24,9 +25,12 @@ import '../cubit/planner_state.dart';
 import '../widgets/evening_shutdown_dialog.dart';
 import '../widgets/morning_startup_dialog.dart';
 import '../widgets/planner_jira_and_timeline_views.dart';
+import '../widgets/planner_power_sheets.dart';
 import '../widgets/task_edit_sheet.dart';
 import '../widgets/task_tile.dart';
+import '../../../goals/domain/services/goal_progress_linker.dart';
 import '../../../habits/data/repositories/habit_repository.dart';
+import '../../../habits/domain/models/habit_completion.dart';
 import '../../../habits/presentation/cubit/habits_state.dart';
 import '../../../goals/data/repositories/goal_repository.dart';
 import '../../../goals/domain/models/goal.dart';
@@ -70,9 +74,11 @@ class _PlannerView extends StatefulWidget {
 class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderStateMixin {
   late TabController _viewTabController;
   DateTime _currentDate = DateTime.now();
-  String _dailyViewMode = 'checklist'; // 'checklist', 'board', 'timeline'
+  String _dailyViewMode = 'checklist'; // 'checklist', 'stack', 'board', 'status', 'week', 'timeline', 'someday'
   DayPart? _selectedDayPartFilter;
   final Set<DayPart> _collapsedStacks = {};
+  bool _showSplitReference = false;
+  DateTime _selectedCalendarDay = DateTime.now();
   late GoalRepository _goalRepo;
   List<Goal> _goals = [];
 
@@ -234,11 +240,103 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
           ],
         ),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.collections_bookmark_outlined),
-            tooltip: 'Day & Week Blueprints',
-            onPressed: () => _openBlueprintsSheet(context),
-          ),
+          if (MediaQuery.sizeOf(context).width >= 960)
+            IconButton(
+              icon: Icon(
+                _showSplitReference
+                    ? Icons.vertical_split_rounded
+                    : Icons.vertical_split_outlined,
+                color: _showSplitReference ? primaryColor : null,
+              ),
+              tooltip: 'Split Reference Workspace (Goal / Note)',
+              onPressed: () =>
+                  setState(() => _showSplitReference = !_showSplitReference),
+            ),
+          if (MediaQuery.sizeOf(context).width >= 540) ...[
+            IconButton(
+              icon: const Icon(Icons.cleaning_services_outlined),
+              tooltip: 'Spring Clean Stale Backlog',
+              onPressed: () {
+                showDialog(
+                  context: context,
+                  builder: (_) => SpringCleanBroomDialog(
+                    onChanged: () {
+                      if (mounted) {
+                        context.read<PlannerCubit>().loadDate(_currentDate);
+                        _loadGoals();
+                      }
+                    },
+                  ),
+                );
+              },
+            ),
+            IconButton(
+              icon: const Icon(Icons.print_outlined),
+              tooltip: 'Print-Clean Daily Agenda',
+              onPressed: () {
+                final st = context.read<PlannerCubit>().state;
+                final dayTasks = st is PlannerLoaded ? st.tasksForDate : <TaskItem>[];
+                showDialog(
+                  context: context,
+                  builder: (_) => PrintableDailyAgendaDialog(
+                    date: _currentDate,
+                    tasks: dayTasks,
+                    activeGoals: _goals.where((g) => g.status == GoalStatus.active).toList(),
+                  ),
+                );
+              },
+            ),
+            IconButton(
+              icon: const Icon(Icons.collections_bookmark_outlined),
+              tooltip: 'Day & Week Blueprints',
+              onPressed: () => _openBlueprintsSheet(context),
+            ),
+          ] else
+            PopupMenuButton<String>(
+              tooltip: 'Planner Tools',
+              onSelected: (v) {
+                if (v == 'broom') {
+                  showDialog(
+                    context: context,
+                    builder: (_) => SpringCleanBroomDialog(
+                      onChanged: () {
+                        if (mounted) {
+                          context.read<PlannerCubit>().loadDate(_currentDate);
+                          _loadGoals();
+                        }
+                      },
+                    ),
+                  );
+                } else if (v == 'print') {
+                  final st = context.read<PlannerCubit>().state;
+                  final dayTasks = st is PlannerLoaded ? st.tasksForDate : <TaskItem>[];
+                  showDialog(
+                    context: context,
+                    builder: (_) => PrintableDailyAgendaDialog(
+                      date: _currentDate,
+                      tasks: dayTasks,
+                      activeGoals: _goals.where((g) => g.status == GoalStatus.active).toList(),
+                    ),
+                  );
+                } else if (v == 'blueprints') {
+                  _openBlueprintsSheet(context);
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'blueprints',
+                  child: Text('Day & Week Blueprints'),
+                ),
+                PopupMenuItem(
+                  value: 'broom',
+                  child: Text('Spring Clean Backlog'),
+                ),
+                PopupMenuItem(
+                  value: 'print',
+                  child: Text('Print-Clean Daily Agenda'),
+                ),
+              ],
+            ),
           IconButton(
             icon: const Icon(Icons.wb_sunny_outlined),
             tooltip: 'Morning Startup',
@@ -263,15 +361,26 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
           ],
         ],
       ),
-      body: TabBarView(
-        controller: _viewTabController,
+      body: Row(
         children: [
-          // Tab 1: Daily Plan
-          _buildDailyView(primaryColor, isDark),
-          // Tab 2: Weekly Goals
-          _buildWeeklyGoalsView(primaryColor),
-          // Tab 3: Monthly Calendar & Goals
-          _buildMonthlyCalendarView(primaryColor, isDark),
+          Expanded(
+            child: TabBarView(
+              controller: _viewTabController,
+              children: [
+                // Tab 1: Daily Plan
+                _buildDailyView(primaryColor, isDark),
+                // Tab 2: Weekly Goals
+                _buildWeeklyGoalsView(primaryColor),
+                // Tab 3: Monthly Calendar & Goals
+                _buildMonthlyCalendarView(primaryColor, isDark),
+              ],
+            ),
+          ),
+          if (_showSplitReference && MediaQuery.sizeOf(context).width >= 960)
+            SplitWorkspaceDock(
+              goals: _goals,
+              onClose: () => setState(() => _showSplitReference = false),
+            ),
         ],
       ),
       floatingActionButton: FloatingActionButton(
@@ -360,13 +469,29 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
               // Smart Assistant Quick Capture Bar
               SmartCaptureBar(
                 onSubmit: (val) async {
+                  final cubit = context.read<PlannerCubit>();
                   await sl<AssistantRepository>().createFromNaturalLanguage(val);
                   if (mounted) {
-                    context.read<PlannerCubit>().loadDate(_currentDate);
+                    cubit.loadDate(_currentDate);
                   }
                 },
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
+
+              // Daily Goal Achievement Pulse Strip
+              DailyGoalsPulseStrip(
+                goals: _goals,
+                onOpenGoalsTab: () => _viewTabController.animateTo(1),
+                onQuickCheckInOrStep: (g) async {
+                  if (g.hasNumericTarget) {
+                    await _goalRepo.incrementNumericTarget(g.id, 1);
+                  } else {
+                    await _goalRepo.toggleCheckInDate(g.id);
+                  }
+                  _loadGoals();
+                },
+              ),
+              const SizedBox(height: 4),
 
               // Workload Reality Check Banner (respecting Weekday vs Weekend Auto-Profile)
               if (isToday) ...[
@@ -391,37 +516,64 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
               // Routine Banner
               if (isToday)
                 CalmCard(
-                  padding: const EdgeInsets.all(14),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
                   child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
                     children: [
-                      InkWell(
-                        onTap: _openMorningStartup,
-                        child: Row(
-                          children: [
-                            Icon(
-                              state.morningStartup?.isCompleted == true ? Icons.check_circle : Icons.circle_outlined,
-                              color: state.morningStartup?.isCompleted == true ? primaryColor : Colors.grey,
-                              size: 18,
+                      Expanded(
+                        child: InkWell(
+                          onTap: _openMorningStartup,
+                          borderRadius: BorderRadius.circular(10),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 4),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  state.morningStartup?.isCompleted == true ? Icons.check_circle : Icons.circle_outlined,
+                                  color: state.morningStartup?.isCompleted == true ? primaryColor : Colors.grey,
+                                  size: 17,
+                                ),
+                                const SizedBox(width: 5),
+                                const Flexible(
+                                  child: Text(
+                                    'Morning Startup',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 6),
-                            const Text('Morning Startup', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                          ],
+                          ),
                         ),
                       ),
-                      Container(width: 1, height: 20, color: Colors.grey.withOpacity(0.3)),
-                      InkWell(
-                        onTap: _openEveningShutdown,
-                        child: Row(
-                          children: [
-                            Icon(
-                              state.eveningShutdown?.isCompleted == true ? Icons.check_circle : Icons.circle_outlined,
-                              color: state.eveningShutdown?.isCompleted == true ? CalmColors.lightLavender : Colors.grey,
-                              size: 18,
+                      Container(width: 1, height: 20, color: Colors.grey.withValues(alpha: 0.3)),
+                      Expanded(
+                        child: InkWell(
+                          onTap: _openEveningShutdown,
+                          borderRadius: BorderRadius.circular(10),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 4),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  state.eveningShutdown?.isCompleted == true ? Icons.check_circle : Icons.circle_outlined,
+                                  color: state.eveningShutdown?.isCompleted == true ? CalmColors.lightLavender : Colors.grey,
+                                  size: 17,
+                                ),
+                                const SizedBox(width: 5),
+                                const Flexible(
+                                  child: Text(
+                                    'Evening Shutdown',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 6),
-                            const Text('Evening Shutdown', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                          ],
+                          ),
                         ),
                       ),
                     ],
@@ -440,6 +592,8 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
                     const SizedBox(width: 6),
                     _modeSwitchButton('board', 'Day Board', Icons.view_kanban_outlined, primaryColor),
                     const SizedBox(width: 6),
+                    _modeSwitchButton('status', 'Status Board', Icons.view_column_rounded, primaryColor),
+                    const SizedBox(width: 6),
                     _modeSwitchButton('week', 'Week Grid', Icons.calendar_view_week_rounded, primaryColor),
                     const SizedBox(width: 6),
                     _modeSwitchButton('timeline', 'Timeline', Icons.view_timeline_outlined, primaryColor),
@@ -457,6 +611,26 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
                   onToggleTask: (task) => context.read<PlannerCubit>().toggleTaskStatus(task),
                   onFocusTask: _focusTask,
                   onAddTaskInDayPart: (part) => _openAddTask(context, initialDayPart: part),
+                )
+              else if (_dailyViewMode == 'status')
+                PlannerStatusBoardView(
+                  tasks: tasks,
+                  onMoveTaskToStatus: (task, targetStatus) async {
+                    final cubit = context.read<PlannerCubit>();
+                    await sl<PlannerRepository>().saveTask(
+                      task.copyWith(
+                        status: targetStatus,
+                        completedAt:
+                            targetStatus == TaskStatus.completed ? DateTime.now() : null,
+                        clearCompletedAt: targetStatus != TaskStatus.completed,
+                      ),
+                    );
+                    if (mounted) {
+                      cubit.loadDate(_currentDate);
+                    }
+                  },
+                  onToggleTask: (task) => context.read<PlannerCubit>().toggleTaskStatus(task),
+                  onFocusTask: _focusTask,
                 )
               else if (_dailyViewMode == 'stack')
                 _buildUnifiedPriorityStack(context, tasks, primaryColor, isDark)
@@ -498,7 +672,15 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('TOP 3 PRIORITIES', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.1)),
+                      const Expanded(
+                        child: Text(
+                          'TOP 3 PRIORITIES',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.1),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
                       Text('${top3.where((t) => t.isCompleted).length} of ${top3.length} completed', style: const TextStyle(fontSize: 11, color: Colors.grey)),
                     ],
                   ),
@@ -617,10 +799,12 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
                     final currentPart = DayPart.current();
                     final partsToRender = _selectedDayPartFilter != null
                         ? [_selectedDayPartFilter!]
-                        : [
-                            ...DayPart.timeWindows,
-                            if (regular.any((t) => t.dayPart == DayPart.anytime))
-                              DayPart.anytime,
+                        : const [
+                            DayPart.morning,
+                            DayPart.afternoon,
+                            DayPart.evening,
+                            DayPart.night,
+                            DayPart.anytime,
                           ];
 
                     return partsToRender.map((part) {
@@ -636,135 +820,166 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
 
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 12),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            InkWell(
-                              borderRadius: BorderRadius.circular(12),
-                              onTap: () => setState(() {
-                                if (isCollapsed) {
-                                  _collapsedStacks.remove(part);
-                                } else {
-                                  _collapsedStacks.add(part);
-                                }
-                              }),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 9,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: accent.withValues(alpha: isDark ? 0.14 : 0.08),
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                    color: isNow
-                                        ? accent.withValues(alpha: 0.6)
-                                        : accent.withValues(alpha: 0.22),
-                                  ),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Icon(part.icon, size: 17, color: accent),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
+                        child: DragTarget<TaskItem>(
+                          onWillAcceptWithDetails: (details) => details.data.dayPart != part,
+                          onAcceptWithDetails: (details) {
+                            _assignTaskDayPart(context, details.data, part);
+                            if (isCollapsed) {
+                              setState(() => _collapsedStacks.remove(part));
+                            }
+                          },
+                          builder: (context, candidateData, rejectedData) {
+                            final isHovered = candidateData.isNotEmpty;
+                            return AnimatedContainer(
+                              duration: const Duration(milliseconds: 140),
+                              padding: isHovered ? const EdgeInsets.all(6) : EdgeInsets.zero,
+                              decoration: isHovered
+                                  ? BoxDecoration(
+                                      color: accent.withValues(alpha: isDark ? 0.14 : 0.08),
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(color: accent, width: 1.8),
+                                    )
+                                  : null,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(12),
+                                    onTap: () => setState(() {
+                                      if (isCollapsed) {
+                                        _collapsedStacks.remove(part);
+                                      } else {
+                                        _collapsedStacks.add(part);
+                                      }
+                                    }),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 9,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: accent.withValues(alpha: isDark ? 0.14 : 0.08),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: isHovered
+                                              ? accent
+                                              : (isNow
+                                                  ? accent.withValues(alpha: 0.6)
+                                                  : accent.withValues(alpha: 0.22)),
+                                        ),
+                                      ),
+                                      child: Row(
                                         children: [
-                                          Row(
-                                            children: [
-                                              Flexible(
-                                                child: Text(
-                                                  '${part.displayName} Block',
-                                                  style: const TextStyle(
-                                                    fontSize: 13,
-                                                    fontWeight: FontWeight.w800,
-                                                  ),
-                                                  overflow: TextOverflow.ellipsis,
-                                                ),
-                                              ),
-                                              if (isNow) ...[
-                                                const SizedBox(width: 6),
-                                                Container(
-                                                  padding: const EdgeInsets.symmetric(
-                                                    horizontal: 5,
-                                                    vertical: 1,
-                                                  ),
-                                                  decoration: BoxDecoration(
-                                                    color: accent,
-                                                    borderRadius: BorderRadius.circular(4),
-                                                  ),
-                                                  child: const Text(
-                                                    'NOW',
-                                                    style: TextStyle(
-                                                      fontSize: 9,
-                                                      fontWeight: FontWeight.w800,
-                                                      color: Colors.white,
+                                          Icon(part.icon, size: 17, color: accent),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Row(
+                                                  children: [
+                                                    Flexible(
+                                                      child: Text(
+                                                        part == DayPart.anytime
+                                                            ? 'Anytime / Flexible'
+                                                            : '${part.displayName} Block',
+                                                        style: const TextStyle(
+                                                          fontSize: 13,
+                                                          fontWeight: FontWeight.w800,
+                                                        ),
+                                                        overflow: TextOverflow.ellipsis,
+                                                      ),
                                                     ),
+                                                    if (isNow) ...[
+                                                      const SizedBox(width: 6),
+                                                      Container(
+                                                        padding: const EdgeInsets.symmetric(
+                                                          horizontal: 5,
+                                                          vertical: 1,
+                                                        ),
+                                                        decoration: BoxDecoration(
+                                                          color: accent,
+                                                          borderRadius: BorderRadius.circular(4),
+                                                        ),
+                                                        child: const Text(
+                                                          'NOW',
+                                                          style: TextStyle(
+                                                            fontSize: 9,
+                                                            fontWeight: FontWeight.w800,
+                                                            color: Colors.white,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ],
+                                                ),
+                                                Text(
+                                                  isHovered
+                                                      ? 'Release to move ticket into ${part.displayName}'
+                                                      : (blockTasks.isEmpty
+                                                          ? '${part.timeRangeLabel} • Drop task here'
+                                                          : '${part.timeRangeLabel} • $doneCount/${blockTasks.length} done • ${plannedMins}m'),
+                                                  style: TextStyle(
+                                                    fontSize: 10,
+                                                    fontWeight: isHovered ? FontWeight.w700 : FontWeight.normal,
+                                                    color: isHovered ? accent : Colors.grey,
                                                   ),
                                                 ),
                                               ],
-                                            ],
-                                          ),
-                                          Text(
-                                            blockTasks.isEmpty
-                                                ? '${part.timeRangeLabel} • Open block'
-                                                : '${part.timeRangeLabel} • $doneCount/${blockTasks.length} done • ${plannedMins}m',
-                                            style: const TextStyle(
-                                              fontSize: 10,
-                                              color: Colors.grey,
                                             ),
                                           ),
+                                          IconButton(
+                                            tooltip: 'Add task to ${part.displayName}',
+                                            visualDensity: VisualDensity.compact,
+                                            icon: Icon(Icons.add_circle_outline_rounded, size: 18, color: accent),
+                                            onPressed: () => _openAddTask(
+                                              context,
+                                              initialDayPart: part,
+                                            ),
+                                          ),
+                                          if (blockTasks.isNotEmpty)
+                                            Icon(
+                                              isCollapsed
+                                                  ? Icons.expand_more_rounded
+                                                  : Icons.expand_less_rounded,
+                                              size: 18,
+                                              color: Colors.grey,
+                                            ),
                                         ],
                                       ),
                                     ),
-                                    IconButton(
-                                      tooltip: 'Add task to ${part.displayName}',
-                                      visualDensity: VisualDensity.compact,
-                                      icon: Icon(Icons.add_circle_outline_rounded, size: 18, color: accent),
-                                      onPressed: () => _openAddTask(
-                                        context,
-                                        initialDayPart: part,
-                                      ),
-                                    ),
-                                    if (blockTasks.isNotEmpty)
-                                      Icon(
-                                        isCollapsed
-                                            ? Icons.expand_more_rounded
-                                            : Icons.expand_less_rounded,
-                                        size: 18,
-                                        color: Colors.grey,
-                                      ),
+                                  ),
+                                  if (!isCollapsed && blockTasks.isNotEmpty) ...[
+                                    const SizedBox(height: 8),
+                                    ...blockTasks.map((task) => TaskTile(
+                                          task: task,
+                                          enableDayPartDrag: true,
+                                          onToggle: () => context.read<PlannerCubit>().toggleTaskStatus(task),
+                                          onToggleSubtask: (subId) => context.read<PlannerCubit>().toggleSubtask(task, subId),
+                                          onMoveToTomorrow: () => context.read<PlannerCubit>().rescheduleToTomorrow(task.id),
+                                          onDelete: () => context.read<PlannerCubit>().deleteTask(task.id),
+                                          onOpenDossier: () => _openDossierSheet(task),
+                                          onFocusTask: () => _focusTask(task),
+                                          onScheduleTime: () => _pickTaskTimeBlock(task),
+                                          onAssignDayPart: (newPart) => _assignTaskDayPart(context, task, newPart),
+                                          onParkSomeday: () => _parkTaskInSomeday(context, task),
+                                          onCycleStatus: () => context.read<PlannerCubit>().cycleTaskWorkflowStatus(task),
+                                          onEditDetails: () => _openTaskEditSheet(context, task),
+                                          onMoveUpStack: () => context.read<PlannerCubit>().moveTaskToTopOfStack(task),
+                                          onScheduleReminder: () => AndroidItemReminderSection.pickAndSchedule(
+                                            context,
+                                            itemId: task.id,
+                                            itemKind: 'task',
+                                            title: task.title,
+                                            category: task.category,
+                                            focusMinutes: task.effectivePomodoroMinutes,
+                                          ),
+                                        )),
                                   ],
-                                ),
+                                ],
                               ),
-                            ),
-                            if (!isCollapsed && blockTasks.isNotEmpty) ...[
-                              const SizedBox(height: 8),
-                              ...blockTasks.map((task) => TaskTile(
-                                    task: task,
-                                    onToggle: () => context.read<PlannerCubit>().toggleTaskStatus(task),
-                                    onToggleSubtask: (subId) => context.read<PlannerCubit>().toggleSubtask(task, subId),
-                                    onMoveToTomorrow: () => context.read<PlannerCubit>().rescheduleToTomorrow(task.id),
-                                    onDelete: () => context.read<PlannerCubit>().deleteTask(task.id),
-                                    onOpenDossier: () => _openDossierSheet(task),
-                                    onFocusTask: () => _focusTask(task),
-                                    onScheduleTime: () => _pickTaskTimeBlock(task),
-                                    onAssignDayPart: (newPart) => _assignTaskDayPart(context, task, newPart),
-                                    onParkSomeday: () => _parkTaskInSomeday(context, task),
-                                    onCycleStatus: () => context.read<PlannerCubit>().cycleTaskWorkflowStatus(task),
-                                    onEditDetails: () => _openTaskEditSheet(context, task),
-                                    onMoveUpStack: () => context.read<PlannerCubit>().moveTaskToTopOfStack(task),
-                                    onScheduleReminder: () => AndroidItemReminderSection.pickAndSchedule(
-                                      context,
-                                      itemId: task.id,
-                                      itemKind: 'task',
-                                      title: task.title,
-                                      category: task.category,
-                                      focusMinutes: task.effectivePomodoroMinutes,
-                                    ),
-                                  )),
-                            ],
-                          ],
+                            );
+                          },
                         ),
                       );
                     }).toList();
@@ -1276,9 +1491,10 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
 
   Future<void> _autoScheduleDay(BuildContext context, List<TaskItem> tasks) async {
     final cubit = context.read<PlannerCubit>();
+    final messenger = ScaffoldMessenger.of(context);
     final updates = PlannerScheduleHelper.autoScheduleTasksIntoFreeHours(tasks);
     if (updates.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      messenger.showSnackBar(
         const SnackBar(
           content: Text('No unscheduled tasks or free slots left to auto-plan.'),
           behavior: SnackBarBehavior.floating,
@@ -1292,7 +1508,7 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
     }
     if (!mounted) return;
     cubit.loadDate(_currentDate);
-    ScaffoldMessenger.of(context).showSnackBar(
+    messenger.showSnackBar(
       SnackBar(
         content: Text('Auto-scheduled ${updates.length} tasks across open hours!'),
         behavior: SnackBarBehavior.floating,
@@ -1361,6 +1577,26 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
               _loadGoals();
             },
             onAddMilestone: () => _quickAddMilestone(g),
+            onToggleLinkedHabit: (habitId) async {
+              await _toggleHabitQuick(context, habitId);
+              _loadGoals();
+            },
+            onIncrementNumeric: (delta) async {
+              await _goalRepo.incrementNumericTarget(g.id, delta);
+              _loadGoals();
+            },
+            onSetManualProgress: (pct) async {
+              await _goalRepo.setManualProgress(g.id, pct);
+              _loadGoals();
+            },
+            onToggleCheckInToday: () async {
+              await _goalRepo.toggleCheckInDate(g.id);
+              _loadGoals();
+            },
+            onAddLinkedTask: () {
+              _viewTabController.animateTo(0);
+              _openAddTask(context);
+            },
             onEdit: () async {
               final updated = await showDialog<Goal>(
                 context: context,
@@ -1543,6 +1779,19 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
     final monthEnd = DateTime(now.year, now.month + 1, 0);
     final daysLeftInMonth = monthEnd.day - now.day;
 
+    final allCompletions = sl<LocalStorageService>()
+        .getAllCompletions()
+        .map((m) => HabitCompletion.fromMap(m))
+        .toList();
+    final allTasks = sl<PlannerRepository>().getAllTasks();
+    final calendarMarkers = GoalProgressLinker.buildCalendarGoalMarkers(
+      goals: _goals,
+      completions: allCompletions,
+      tasks: allTasks,
+    );
+    final selectedDayStr = DateFormat('yyyy-MM-dd').format(_selectedCalendarDay);
+    final selectedDayInfo = calendarMarkers[selectedDayStr];
+
     return ListView(
       padding: EdgeInsets.fromLTRB(20, 16, 20, isMobile ? 96 : 32),
       children: [
@@ -1555,33 +1804,151 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
         ),
         const SizedBox(height: 14),
 
-        // Monthly Calendar
+        // Monthly Calendar with Goal Execution Dots & Deadlines
         CalmCard(
           padding: const EdgeInsets.all(12),
-          child: TableCalendar(
-            firstDay: DateTime.now().subtract(const Duration(days: 365)),
-            lastDay: DateTime.now().add(const Duration(days: 365)),
-            focusedDay: _currentDate,
-            currentDay: DateTime.now(),
-            selectedDayPredicate: (day) => isSameDay(_currentDate, day),
-            onDaySelected: (selectedDay, _) {
-              _setDate(selectedDay);
-              _viewTabController.animateTo(0); // switch to daily view
-            },
-            calendarStyle: CalendarStyle(
-              todayDecoration: BoxDecoration(
-                color: primaryColor.withValues(alpha: 0.3),
-                shape: BoxShape.circle,
+          child: Column(
+            children: [
+              TableCalendar<String>(
+                firstDay: DateTime.now().subtract(const Duration(days: 365)),
+                lastDay: DateTime.now().add(const Duration(days: 365)),
+                focusedDay: _selectedCalendarDay,
+                currentDay: DateTime.now(),
+                selectedDayPredicate: (day) => isSameDay(_selectedCalendarDay, day),
+                eventLoader: (day) {
+                  final key = DateFormat('yyyy-MM-dd').format(day);
+                  return calendarMarkers[key]?.goalTitles ?? const [];
+                },
+                onDaySelected: (selectedDay, _) {
+                  setState(() => _selectedCalendarDay = selectedDay);
+                },
+                calendarBuilders: CalendarBuilders<String>(
+                  markerBuilder: (ctx, day, events) {
+                    if (events.isEmpty) return null;
+                    final key = DateFormat('yyyy-MM-dd').format(day);
+                    final info = calendarMarkers[key];
+                    final hasDeadline = (info?.deadlines ?? 0) > 0;
+                    final hasActivity = (info?.activityHits ?? 0) > 0;
+                    return Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        if (hasActivity)
+                          Container(
+                            width: 6,
+                            height: 6,
+                            margin: const EdgeInsets.symmetric(horizontal: 1),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF34D399),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        if (hasDeadline)
+                          Container(
+                            width: 6,
+                            height: 6,
+                            margin: const EdgeInsets.symmetric(horizontal: 1),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFFBBF24),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+                calendarStyle: CalendarStyle(
+                  todayDecoration: BoxDecoration(
+                    color: primaryColor.withValues(alpha: 0.3),
+                    shape: BoxShape.circle,
+                  ),
+                  selectedDecoration: BoxDecoration(
+                    color: primaryColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                headerStyle: const HeaderStyle(
+                  formatButtonVisible: false,
+                  titleCentered: true,
+                ),
               ),
-              selectedDecoration: BoxDecoration(
-                color: primaryColor,
-                shape: BoxShape.circle,
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 14,
+                runSpacing: 6,
+                alignment: WrapAlignment.center,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFF34D399),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      const Text(
+                        'Goal habit/task completed',
+                        style: TextStyle(fontSize: 10.5, color: Colors.grey),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFFBBF24),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      const Text(
+                        'Goal target deadline',
+                        style: TextStyle(fontSize: 10.5, color: Colors.grey),
+                      ),
+                    ],
+                  ),
+                ],
               ),
-            ),
-            headerStyle: const HeaderStyle(
-              formatButtonVisible: false,
-              titleCentered: true,
-            ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        CalmCard(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Goal Proof on ${DateFormat('MMM d, yyyy').format(_selectedCalendarDay)}',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      selectedDayInfo == null || selectedDayInfo.goalTitles.isEmpty
+                          ? 'No goal habits, tasks, or deadlines logged on this date.'
+                          : selectedDayInfo.goalTitles.join(' • '),
+                      style: const TextStyle(fontSize: 11.5, color: Colors.grey),
+                    ),
+                  ],
+                ),
+              ),
+              TextButton(
+                onPressed: () {
+                  _setDate(_selectedCalendarDay);
+                  _viewTabController.animateTo(0);
+                },
+                child: const Text('Open Day'),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 20),

@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../../../../core/di/service_locator.dart';
 import '../../../../core/services/home_widget_service.dart';
 import '../../../../core/services/voice_speech_service.dart';
+import '../../../../core/storage/local_storage_service.dart';
 import '../../../../core/theme/color_palette.dart';
 import '../../../../shared/models/common_enums.dart';
 import '../../../assistant/domain/services/smart_url_metadata_service.dart';
@@ -383,6 +384,121 @@ class _NoteEditorViewState extends State<NoteEditorView> {
     _saveChanges();
   }
 
+  static const String _customTemplatesPrefKey = 'kb_custom_templates_v1';
+
+  List<({String id, String label, NoteType type, String title, String body, List<String> tags})>
+      _getCustomBlueprints() {
+    if (!sl.isRegistered<LocalStorageService>()) return const [];
+    final raw = sl<LocalStorageService>().getPreference(_customTemplatesPrefKey);
+    if (raw is! List) return const [];
+    return raw.whereType<Map>().map((m) {
+      final map = Map<String, dynamic>.from(m);
+      return (
+        id: map['id']?.toString() ?? const Uuid().v4(),
+        label: map['label']?.toString() ?? 'Custom Template',
+        type: NoteType.fromString(map['type']?.toString()),
+        title: map['title']?.toString() ?? 'Custom Blueprint',
+        body: map['body']?.toString() ?? '',
+        tags: (map['tags'] as List?)?.map((e) => e.toString()).toList() ?? const <String>[],
+      );
+    }).toList();
+  }
+
+  Future<void> _saveCurrentAsCustomBlueprint() async {
+    if (!sl.isRegistered<LocalStorageService>()) return;
+    final ctrl = TextEditingController(
+      text: _titleController.text.trim().isNotEmpty ? _titleController.text.trim() : 'My Blueprint',
+    );
+    final label = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Save Note as Blueprint', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Blueprint Name',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('Save')),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (label == null || label.trim().isEmpty) return;
+
+    final storage = sl<LocalStorageService>();
+    final raw = storage.getPreference(_customTemplatesPrefKey);
+    final list = raw is List
+        ? raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+        : <Map<String, dynamic>>[];
+    list.add({
+      'id': const Uuid().v4(),
+      'label': label.trim(),
+      'type': _currentNote.noteType.name,
+      'title': label.trim(),
+      'body': _contentController.text,
+      'tags': _currentNote.tags,
+    });
+    await storage.setPreference(_customTemplatesPrefKey, list);
+    if (mounted) {
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Saved "${label.trim()}" to Knowledge Base Blueprints!')),
+      );
+    }
+  }
+
+  Future<void> _extractChecklistToPlannerTasks() async {
+    if (!sl.isRegistered<PlannerRepository>()) return;
+    final matches = RegExp(r'^\s*(?:>\s*)?[-*+]\s+\[\s\]\s+(.+)$', multiLine: true)
+        .allMatches(_contentController.text)
+        .map((m) => (m.group(1) ?? '').trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+
+    if (matches.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No unchecked `- [ ]` checklist lines found in this note.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+
+    final repo = sl<PlannerRepository>();
+    final todayStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final goalId = _currentNote.connectedGoalIds.isNotEmpty
+        ? _currentNote.connectedGoalIds.first
+        : null;
+    for (final line in matches) {
+      await repo.saveTask(
+        TaskItem(
+          id: const Uuid().v4(),
+          title: line,
+          plannedDate: todayStr,
+          connectedGoalId: goalId,
+          connectedNoteIds: [_currentNote.id],
+          createdAt: DateTime.now(),
+        ),
+      );
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Extracted ${matches.length} checklist items into Today\'s Planner!'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
   void _createTaskFromNote() async {
     final title = _titleController.text.trim();
     final todayStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
@@ -756,6 +872,11 @@ class _NoteEditorViewState extends State<NoteEditorView> {
             onPressed: _openConnectionsSheet,
           ),
           IconButton(
+            icon: const Icon(Icons.playlist_add_check_rounded),
+            tooltip: 'Extract `- [ ]` Checklist to Planner Tasks',
+            onPressed: _extractChecklistToPlannerTasks,
+          ),
+          IconButton(
             icon: const Icon(Icons.widgets_outlined),
             tooltip: 'Pin to Android Home Widget',
             onPressed: _pinToHomeWidget,
@@ -853,24 +974,61 @@ class _NoteEditorViewState extends State<NoteEditorView> {
                   PopupMenuButton<int>(
                     tooltip: 'Insert Smart Template',
                     icon: const Icon(Icons.auto_awesome_mosaic_outlined, size: 18),
-                    onSelected: (idx) => _applyTemplateIntoNote(NoteFormattingHelper.noteTemplates[idx]),
-                    itemBuilder: (_) => List.generate(
-                      NoteFormattingHelper.noteTemplates.length,
-                      (idx) {
-                        final tpl = NoteFormattingHelper.noteTemplates[idx];
-                        final vis = NoteFormattingHelper.typeVisual(tpl.type, primaryColor);
-                        return PopupMenuItem(
-                          value: idx,
+                    onSelected: (idx) {
+                      if (idx == -1) {
+                        _saveCurrentAsCustomBlueprint();
+                        return;
+                      }
+                      final allTemplates = [
+                        ...NoteFormattingHelper.noteTemplates,
+                        ..._getCustomBlueprints(),
+                      ];
+                      if (idx >= 0 && idx < allTemplates.length) {
+                        _applyTemplateIntoNote(allTemplates[idx]);
+                      }
+                    },
+                    itemBuilder: (_) {
+                      final allTemplates = [
+                        ...NoteFormattingHelper.noteTemplates,
+                        ..._getCustomBlueprints(),
+                      ];
+                      return [
+                        ...List.generate(
+                          allTemplates.length,
+                          (idx) {
+                            final tpl = allTemplates[idx];
+                            final vis = NoteFormattingHelper.typeVisual(tpl.type, primaryColor);
+                            return PopupMenuItem(
+                              value: idx,
+                              child: Row(
+                                children: [
+                                  Icon(vis.icon, size: 16, color: vis.accent),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      tpl.label,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 12.5),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                        const PopupMenuDivider(),
+                        const PopupMenuItem(
+                          value: -1,
                           child: Row(
                             children: [
-                              Icon(vis.icon, size: 16, color: vis.accent),
-                              const SizedBox(width: 8),
-                              Text(tpl.label, style: const TextStyle(fontSize: 12.5)),
+                              Icon(Icons.bookmark_add_outlined, size: 16),
+                              SizedBox(width: 8),
+                              Text('Save This Note as Blueprint', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
                             ],
                           ),
-                        );
-                      },
-                    ),
+                        ),
+                      ];
+                    },
                   ),
                   IconButton(
                     icon: const Icon(Icons.tips_and_updates_outlined, size: 18),
