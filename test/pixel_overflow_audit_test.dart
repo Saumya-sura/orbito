@@ -361,6 +361,16 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
+      for (final modeText in ['Day Board', 'Stack List']) {
+        final f = find.text(modeText);
+        if (f.evaluate().isNotEmpty) {
+          await tester.ensureVisible(f.first);
+          await tester.pump();
+          await tester.tap(f.first);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 150));
+        }
+      }
       for (final tabText in ['Week & Month', 'Calendar Heatmap']) {
         final f = find.text(tabText);
         if (f.evaluate().isNotEmpty) {

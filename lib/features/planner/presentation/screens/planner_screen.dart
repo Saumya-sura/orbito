@@ -14,10 +14,12 @@ import '../../../../shared/models/common_enums.dart';
 import '../../../../shared/widgets/android_item_reminder_section.dart';
 import '../../../../shared/widgets/attachment_research_section.dart';
 import '../../../../shared/widgets/calm_card.dart';
+import '../../../../shared/widgets/day_part_kanban_board.dart';
 import '../../../../shared/widgets/orbito_ambient_canvas.dart';
 import '../../../../shared/widgets/day_part_badge.dart';
 import '../../../../shared/widgets/priority_chip.dart';
 import '../../../../shared/widgets/quick_capture_dialog.dart';
+import '../../../../shared/widgets/ticket_keyboard_navigator.dart';
 import '../../data/repositories/planner_repository.dart';
 import '../../domain/models/task_item.dart';
 import '../cubit/planner_cubit.dart';
@@ -81,6 +83,7 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
   DateTime _selectedCalendarDay = DateTime.now();
   late GoalRepository _goalRepo;
   List<Goal> _goals = [];
+  String? _selectedTaskId;
 
   @override
   void initState() {
@@ -173,13 +176,21 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
     );
   }
 
-  void _openAddTask(BuildContext context, {DayPart? initialDayPart}) {
+  void _openAddTask(
+    BuildContext context, {
+    DayPart? initialDayPart,
+    DateTime? initialDate,
+  }) {
     final cubit = context.read<PlannerCubit>();
+    final targetDate = initialDate ?? _currentDate;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => QuickCaptureDialog(initialDayPart: initialDayPart),
+      builder: (ctx) => QuickCaptureDialog(
+        initialDayPart: initialDayPart,
+        initialDate: targetDate,
+      ),
     ).then((_) {
       if (mounted) cubit.loadDate(_currentDate);
     });
@@ -220,12 +231,102 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
     }
   }
 
+  List<TaskItem> _keyboardVisibleTasks(PlannerLoaded state) {
+    if (_dailyViewMode == 'board') {
+      return [
+        for (final part in DayPart.ordered)
+          ...state.orderedTasks.where((t) => t.dayPart == part),
+      ];
+    }
+    if (_dailyViewMode == 'status') {
+      return [
+        for (final status in TaskStatus.values)
+          ...state.orderedTasks.where((t) => t.status == status),
+      ];
+    }
+    if (_dailyViewMode == 'checklist') {
+      const checklistOrder = [
+        DayPart.morning,
+        DayPart.afternoon,
+        DayPart.evening,
+        DayPart.night,
+        DayPart.anytime,
+      ];
+      final parts = _selectedDayPartFilter != null
+          ? [_selectedDayPartFilter!]
+          : checklistOrder;
+      return [
+        ...state.topPriorities,
+        for (final part in parts)
+          ...state.regularTasks.where((t) => t.dayPart == part),
+      ];
+    }
+    return state.orderedTasks;
+  }
+
+  TaskItem? _resolveSelectedTask() {
+    final cubitState = context.read<PlannerCubit>().state;
+    if (cubitState is! PlannerLoaded) return null;
+    return TicketKeyboardShortcutsScope.findSelectedItem<TaskItem>(
+      items: _keyboardVisibleTasks(cubitState),
+      idOf: (t) => t.id,
+      currentId: _selectedTaskId,
+    );
+  }
+
+  void _stepTaskSelection(int delta) {
+    final cubitState = context.read<PlannerCubit>().state;
+    if (cubitState is! PlannerLoaded) return;
+    final nextId = TicketKeyboardShortcutsScope.stepSelectionId<TaskItem>(
+      items: _keyboardVisibleTasks(cubitState),
+      idOf: (t) => t.id,
+      currentId: _selectedTaskId,
+      delta: delta,
+    );
+    if (nextId != null && nextId != _selectedTaskId) {
+      setState(() => _selectedTaskId = nextId);
+    }
+  }
+
+  void _toggleSelectedTask() {
+    final task = _resolveSelectedTask();
+    if (task != null) {
+      context.read<PlannerCubit>().toggleTaskStatus(task);
+    }
+  }
+
+  Future<void> _moveSelectedTask() async {
+    final task = _resolveSelectedTask();
+    if (task == null) return;
+    final picked = await showDayPartQuickMoveDialog(
+      context,
+      itemTitle: task.title,
+      currentPart: task.dayPart,
+    );
+    if (picked != null && mounted) {
+      _assignTaskDayPart(context, task, picked);
+    }
+  }
+
+  void _focusSelectedTask() {
+    final task = _resolveSelectedTask();
+    if (task != null) {
+      _focusTask(task);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primaryColor = isDark ? CalmColors.darkPrimary : CalmColors.lightPrimary;
 
-    return Scaffold(
+    return TicketKeyboardShortcutsScope(
+      isEnabled: () => _viewTabController.index == 0,
+      onStepSelection: _stepTaskSelection,
+      onToggleSelected: _toggleSelectedTask,
+      onMoveSelected: _moveSelectedTask,
+      onFocusSelected: _focusSelectedTask,
+      child: Scaffold(
       backgroundColor: context.orbitoScaffoldBg,
       appBar: AppBar(
         title: const Text('Planner & Goals'),
@@ -397,6 +498,7 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
         foregroundColor: Colors.white,
         child: const Icon(Icons.add),
       ),
+      ),
     );
   }
 
@@ -468,9 +570,15 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
 
               // Smart Assistant Quick Capture Bar
               SmartCaptureBar(
+                defaultDate: _currentDate,
                 onSubmit: (val) async {
                   final cubit = context.read<PlannerCubit>();
-                  await sl<AssistantRepository>().createFromNaturalLanguage(val);
+                  if (val.trim().isNotEmpty) {
+                    await sl<AssistantRepository>().createFromNaturalLanguage(
+                      val,
+                      defaultPlannedDate: _currentDate,
+                    );
+                  }
                   if (mounted) {
                     cubit.loadDate(_currentDate);
                   }
@@ -604,10 +712,30 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
               ),
               const SizedBox(height: 16),
 
+              if (!isMobile) ...[
+                TicketKeyboardHintBar(
+                  selectedTitle: TicketKeyboardShortcutsScope.findSelectedItem<TaskItem>(
+                    items: _keyboardVisibleTasks(state),
+                    idOf: (t) => t.id,
+                    currentId: _selectedTaskId,
+                  )?.title,
+                  primaryColor: primaryColor,
+                ),
+                const SizedBox(height: 10),
+              ],
+
               if (_dailyViewMode == 'board')
                 PlannerDayBoardView(
                   tasks: tasks,
                   onMoveTaskToDayPart: (task, part) => _assignTaskDayPart(context, task, part),
+                  onReorderTaskInLane: (dragged, target, {bool insertAfter = false}) =>
+                      context.read<PlannerCubit>().reorderTaskInLane(
+                            dragged,
+                            target,
+                            insertAfter: insertAfter,
+                          ),
+                  selectedTaskId: _selectedTaskId,
+                  onSelectTask: (task) => setState(() => _selectedTaskId = task.id),
                   onToggleTask: (task) => context.read<PlannerCubit>().toggleTaskStatus(task),
                   onFocusTask: _focusTask,
                   onAddTaskInDayPart: (part) => _openAddTask(context, initialDayPart: part),
@@ -641,7 +769,7 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
                   onMoveTaskToDate: (task, targetDateStr) => _moveTaskAcrossWeek(context, task, targetDateStr),
                   onToggleTask: (task) => context.read<PlannerCubit>().toggleTaskStatus(task),
                   onFocusTask: _focusTask,
-                  onAddTaskOnDate: (d) => _openAddTask(context),
+                  onAddTaskOnDate: (d) => _openAddTask(context, initialDate: d),
                   onToggleSubtask: (task, subId) => context.read<PlannerCubit>().toggleSubtask(task, subId),
                   onScheduleTaskDateAndHour: (task, dStr, hour) =>
                       _scheduleTaskDateAndHour(context, task, dStr, hour),
@@ -687,6 +815,8 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
                   const SizedBox(height: 8),
                   ...top3.map((task) => TaskTile(
                         task: task,
+                        isSelected: _selectedTaskId == task.id,
+                        onSelect: () => setState(() => _selectedTaskId = task.id),
                         onToggle: () => context.read<PlannerCubit>().toggleTaskStatus(task),
                         onToggleSubtask: (subId) => context.read<PlannerCubit>().toggleSubtask(task, subId),
                         onMoveToTomorrow: () => context.read<PlannerCubit>().rescheduleToTomorrow(task.id),
@@ -951,30 +1081,60 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
                                   ),
                                   if (!isCollapsed && blockTasks.isNotEmpty) ...[
                                     const SizedBox(height: 8),
-                                    ...blockTasks.map((task) => TaskTile(
-                                          task: task,
-                                          enableDayPartDrag: true,
-                                          onToggle: () => context.read<PlannerCubit>().toggleTaskStatus(task),
-                                          onToggleSubtask: (subId) => context.read<PlannerCubit>().toggleSubtask(task, subId),
-                                          onMoveToTomorrow: () => context.read<PlannerCubit>().rescheduleToTomorrow(task.id),
-                                          onDelete: () => context.read<PlannerCubit>().deleteTask(task.id),
-                                          onOpenDossier: () => _openDossierSheet(task),
-                                          onFocusTask: () => _focusTask(task),
-                                          onScheduleTime: () => _pickTaskTimeBlock(task),
-                                          onAssignDayPart: (newPart) => _assignTaskDayPart(context, task, newPart),
-                                          onParkSomeday: () => _parkTaskInSomeday(context, task),
-                                          onCycleStatus: () => context.read<PlannerCubit>().cycleTaskWorkflowStatus(task),
-                                          onEditDetails: () => _openTaskEditSheet(context, task),
-                                          onMoveUpStack: () => context.read<PlannerCubit>().moveTaskToTopOfStack(task),
-                                          onScheduleReminder: () => AndroidItemReminderSection.pickAndSchedule(
-                                            context,
-                                            itemId: task.id,
-                                            itemKind: 'task',
-                                            title: task.title,
-                                            category: task.category,
-                                            focusMinutes: task.effectivePomodoroMinutes,
+                                    ...blockTasks.map((task) => StackReorderSlot<TaskItem>(
+                                          item: task,
+                                          accent: accent,
+                                          isSameItem: (dragged) => dragged.id == task.id,
+                                          onReorderBefore: (dragged) =>
+                                              context.read<PlannerCubit>().reorderTaskInLane(
+                                                    dragged,
+                                                    task,
+                                                  ),
+                                          child: TaskTile(
+                                            task: task,
+                                            enableDayPartDrag: true,
+                                            isSelected: _selectedTaskId == task.id,
+                                            onSelect: () => setState(() => _selectedTaskId = task.id),
+                                            onToggle: () => context.read<PlannerCubit>().toggleTaskStatus(task),
+                                            onToggleSubtask: (subId) => context.read<PlannerCubit>().toggleSubtask(task, subId),
+                                            onMoveToTomorrow: () => context.read<PlannerCubit>().rescheduleToTomorrow(task.id),
+                                            onDelete: () => context.read<PlannerCubit>().deleteTask(task.id),
+                                            onOpenDossier: () => _openDossierSheet(task),
+                                            onFocusTask: () => _focusTask(task),
+                                            onScheduleTime: () => _pickTaskTimeBlock(task),
+                                            onAssignDayPart: (newPart) => _assignTaskDayPart(context, task, newPart),
+                                            onParkSomeday: () => _parkTaskInSomeday(context, task),
+                                            onCycleStatus: () => context.read<PlannerCubit>().cycleTaskWorkflowStatus(task),
+                                            onEditDetails: () => _openTaskEditSheet(context, task),
+                                            onMoveUpStack: () => context.read<PlannerCubit>().moveTaskToTopOfStack(task),
+                                            onScheduleReminder: () => AndroidItemReminderSection.pickAndSchedule(
+                                              context,
+                                              itemId: task.id,
+                                              itemKind: 'task',
+                                              title: task.title,
+                                              category: task.category,
+                                              focusMinutes: task.effectivePomodoroMinutes,
+                                            ),
                                           ),
                                         )),
+                                    Builder(
+                                      builder: (_) {
+                                        final bottomTarget = blockTasks.lastWhere(
+                                          (t) => !t.isCompleted,
+                                          orElse: () => blockTasks.last,
+                                        );
+                                        return TrailingLaneDropZone<TaskItem>(
+                                          accent: accent,
+                                          isSameItem: (dragged) => dragged.id == bottomTarget.id,
+                                          onDrop: (dragged) =>
+                                              context.read<PlannerCubit>().reorderTaskInLane(
+                                                    dragged,
+                                                    bottomTarget,
+                                                    insertAfter: true,
+                                                  ),
+                                        );
+                                      },
+                                    ),
                                   ],
                                 ],
                               ),

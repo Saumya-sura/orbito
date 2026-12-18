@@ -47,7 +47,7 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- #19 Share -> Orbito Sheet Receiver -->
+        <!-- #19 Share -> Orbito Sheet Receiver (URL/Text -> Capture, PDF/Doc/File -> Vault) -->
         <activity
             android:name=".OrbitoShareReceiverActivity"
             android:exported="true"
@@ -58,6 +58,14 @@
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter android:label="Save PDF / File to Orbito Vault">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/*" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.

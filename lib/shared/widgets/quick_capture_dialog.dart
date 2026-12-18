@@ -17,6 +17,7 @@ import 'day_part_badge.dart';
 
 class QuickCaptureDialog extends StatefulWidget {
   final DayPart? initialDayPart;
+  final DateTime? initialDate;
   final String? initialUrl;
   final String? initialTitle;
   final int initialTabIndex;
@@ -24,6 +25,7 @@ class QuickCaptureDialog extends StatefulWidget {
   const QuickCaptureDialog({
     super.key,
     this.initialDayPart,
+    this.initialDate,
     this.initialUrl,
     this.initialTitle,
     this.initialTabIndex = 0,
@@ -33,10 +35,13 @@ class QuickCaptureDialog extends StatefulWidget {
   State<QuickCaptureDialog> createState() => _QuickCaptureDialogState();
 }
 
-class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTickerProviderStateMixin {
+class _QuickCaptureDialogState extends State<QuickCaptureDialog>
+    with SingleTickerProviderStateMixin {
   late TabController _tabController;
   final TextEditingController _taskTitleController = TextEditingController();
-  final TextEditingController _taskDurationController = TextEditingController(text: '30');
+  final TextEditingController _taskDurationController = TextEditingController(
+    text: '30',
+  );
   Priority _selectedPriority = Priority.medium;
   TaskStatus _selectedStatus = TaskStatus.notStarted;
   DayPart _selectedDayPart = DayPart.anytime;
@@ -62,10 +67,17 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
   @override
   void initState() {
     super.initState();
-    final startIdx = (widget.initialUrl != null && widget.initialUrl!.trim().isNotEmpty)
+    final baseDate = widget.initialDate ?? DateTime.now();
+    _selectedDate = DateTime(baseDate.year, baseDate.month, baseDate.day);
+    final startIdx =
+        (widget.initialUrl != null && widget.initialUrl!.trim().isNotEmpty)
         ? 2
         : widget.initialTabIndex.clamp(0, 2);
-    _tabController = TabController(length: 3, vsync: this, initialIndex: startIdx);
+    _tabController = TabController(
+      length: 3,
+      vsync: this,
+      initialIndex: startIdx,
+    );
     if (widget.initialDayPart != null) {
       _selectedDayPart = widget.initialDayPart!;
     }
@@ -73,6 +85,15 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
       final cleanUrl = widget.initialUrl!.trim();
       _linkUrlController.text = cleanUrl;
       _noteContentController.text = cleanUrl;
+      _attachments = [
+        EmbeddedAttachment(
+          label: (widget.initialTitle?.trim().isNotEmpty ?? false)
+              ? widget.initialTitle!.trim()
+              : 'Shared Link',
+          url: cleanUrl,
+          type: 'link',
+        ),
+      ];
     }
     if (widget.initialTitle != null && widget.initialTitle!.trim().isNotEmpty) {
       final cleanTitle = widget.initialTitle!.trim();
@@ -155,7 +176,9 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
       Navigator.pop(context, true);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Task "$title" added for ${DateFormat('MMM d').format(_selectedDate)}'),
+          content: Text(
+            'Task "$title" added for ${DateFormat('MMM d').format(_selectedDate)}',
+          ),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -224,7 +247,9 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
       Navigator.pop(context, true);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Smart Reminder created! Alert scheduled for ${DateFormat('MMM d').format(_reminderTargetDate)}${_remind5DaysBefore ? ' & 5 days prior' : ''}.'),
+          content: Text(
+            'Smart Reminder created! Alert scheduled for ${DateFormat('MMM d').format(_reminderTargetDate)}${_remind5DaysBefore ? ' & 5 days prior' : ''}.',
+          ),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -234,8 +259,12 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = isDark ? CalmColors.darkSurface : CalmColors.lightSurface;
-    final primaryColor = isDark ? CalmColors.darkPrimary : CalmColors.lightPrimary;
+    final surfaceColor = isDark
+        ? CalmColors.darkSurface
+        : CalmColors.lightSurface;
+    final primaryColor = isDark
+        ? CalmColors.darkPrimary
+        : CalmColors.lightPrimary;
 
     return Container(
       decoration: BoxDecoration(
@@ -267,11 +296,14 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
 
           // Header
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                'Quick Capture',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              const Expanded(
+                child: Text(
+                  'Quick Capture',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                ),
               ),
               IconButton(
                 onPressed: () => Navigator.pop(context),
@@ -286,26 +318,36 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
             labelColor: primaryColor,
             indicatorColor: primaryColor,
             tabs: const [
-              Tab(icon: Icon(Icons.check_circle_outline, size: 18), text: 'Task'),
+              Tab(
+                icon: Icon(Icons.check_circle_outline, size: 18),
+                text: 'Task',
+              ),
               Tab(icon: Icon(Icons.link, size: 18), text: 'Smart Reminder'),
               Tab(icon: Icon(Icons.note_alt_outlined, size: 18), text: 'Note'),
             ],
           ),
           const SizedBox(height: 16),
 
-          SizedBox(
-            height: 410,
-            child: TabBarView(
-              controller: _tabController,
-              children: [
-                // Tab 1: Task
-                _buildTaskTab(primaryColor),
-                // Tab 2: Smart Link Reminder
-                _buildSmartReminderTab(primaryColor),
-                // Tab 3: Note
-                _buildNoteTab(primaryColor),
-              ],
-            ),
+          Builder(
+            builder: (context) {
+              final mq = MediaQuery.of(context);
+              final availHeight = (mq.size.height - mq.viewInsets.bottom - 230)
+                  .clamp(220.0, 460.0);
+              return SizedBox(
+                height: availHeight,
+                child: TabBarView(
+                  controller: _tabController,
+                  children: [
+                    // Tab 1: Task
+                    _buildTaskTab(primaryColor),
+                    // Tab 2: Smart Link Reminder
+                    _buildSmartReminderTab(primaryColor),
+                    // Tab 3: Note
+                    _buildNoteTab(primaryColor),
+                  ],
+                ),
+              );
+            },
           ),
         ],
       ),
@@ -313,173 +355,269 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
   }
 
   Widget _buildTaskTab(Color primaryColor) {
-    return SingleChildScrollView(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TextField(
-            controller: _taskTitleController,
-            autofocus: true,
-            decoration: const InputDecoration(
-              hintText: 'What needs to be done?',
-              border: InputBorder.none,
-              hintStyle: TextStyle(fontSize: 16),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              // Date picker chip
-              ActionChip(
-                avatar: const Icon(Icons.calendar_today, size: 14),
-                label: Text(DateFormat('EEE, MMM d').format(_selectedDate)),
-                onPressed: () async {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: _selectedDate,
-                    firstDate: DateTime.now().subtract(const Duration(days: 7)),
-                    lastDate: DateTime.now().add(const Duration(days: 365)),
-                  );
-                  if (picked != null) setState(() => _selectedDate = picked);
-                },
-              ),
-              const SizedBox(width: 8),
-              // Priority dropdown
-              DropdownButton<Priority>(
-                value: _selectedPriority,
-                underline: const SizedBox(),
-                items: Priority.values.map((p) {
-                  return DropdownMenuItem(value: p, child: Text(p.displayName));
-                }).toList(),
-                onChanged: (v) => setState(() => _selectedPriority = v ?? Priority.medium),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: DayPart.ordered.map((part) {
-                final isDark = Theme.of(context).brightness == Brightness.dark;
-                final accent = part.accentColor(isDark);
-                final selected = _selectedDayPart == part;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    avatar: Icon(
-                      part.icon,
-                      size: 14,
-                      color: selected ? Colors.white : accent,
-                    ),
-                    label: Text(
-                      part.displayName,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: selected ? Colors.white : null,
-                      ),
-                    ),
-                    selected: selected,
-                    selectedColor: accent,
-                    onSelected: (_) => setState(() => _selectedDayPart = part),
+    return Column(
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: _taskTitleController,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    hintText: 'What needs to be done?',
+                    border: InputBorder.none,
+                    hintStyle: TextStyle(fontSize: 16),
                   ),
-                );
-              }).toList(),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              for (final opt in const [
-                ('none', 'Once'),
-                ('daily', 'Daily'),
-                ('weekdays', 'Weekdays'),
-                ('weekly', 'Weekly'),
-                ('monthly', 'Monthly'),
-              ])
-                ChoiceChip(
-                  label: Text(opt.$2, style: const TextStyle(fontSize: 10.5)),
-                  visualDensity: VisualDensity.compact,
-                  selected: _recurrenceRule == opt.$1,
-                  onSelected: (_) => setState(() => _recurrenceRule = opt.$1),
                 ),
-            ],
-          ),
-          if (_activeGoals.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            DropdownButtonFormField<String?>(
-              initialValue: _selectedGoalId,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: 'Link to Goal (auto-advances progress)',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-              items: [
-                const DropdownMenuItem<String?>(value: null, child: Text('None')),
-                ..._activeGoals.map(
-                  (g) => DropdownMenuItem<String?>(
-                    value: g.id,
-                    child: Text(g.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                const SizedBox(height: 12),
+                Builder(
+                  builder: (context) {
+                    final now = DateTime.now();
+                    final today = DateTime(now.year, now.month, now.day);
+                    final tomorrow = today.add(const Duration(days: 1));
+                    final selectedNorm = DateTime(
+                      _selectedDate.year,
+                      _selectedDate.month,
+                      _selectedDate.day,
+                    );
+                    final isToday = selectedNorm == today;
+                    final isTomorrow = selectedNorm == tomorrow;
+                    final minPickerDate = today.subtract(
+                      const Duration(days: 30),
+                    );
+                    final firstDate = selectedNorm.isBefore(minPickerDate)
+                        ? selectedNorm
+                        : minPickerDate;
+                    final maxPickerDate = today.add(const Duration(days: 365));
+                    final lastDate = selectedNorm.isAfter(maxPickerDate)
+                        ? selectedNorm
+                        : maxPickerDate;
+                    return Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        ChoiceChip(
+                          label: const Text(
+                            'Today',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          selected: isToday,
+                          onSelected: (_) =>
+                              setState(() => _selectedDate = today),
+                        ),
+                        ChoiceChip(
+                          label: const Text(
+                            'Tomorrow',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          selected: isTomorrow,
+                          onSelected: (_) =>
+                              setState(() => _selectedDate = tomorrow),
+                        ),
+                        // Custom date picker chip
+                        ActionChip(
+                          avatar: const Icon(Icons.calendar_today, size: 14),
+                          visualDensity: VisualDensity.compact,
+                          label: Text(
+                            DateFormat('EEE, MMM d').format(_selectedDate),
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          onPressed: () async {
+                            final picked = await showDatePicker(
+                              context: context,
+                              initialDate: selectedNorm,
+                              firstDate: firstDate,
+                              lastDate: lastDate,
+                            );
+                            if (picked != null)
+                              setState(() => _selectedDate = picked);
+                          },
+                        ),
+                        // Priority dropdown
+                        DropdownButton<Priority>(
+                          value: _selectedPriority,
+                          underline: const SizedBox(),
+                          items: Priority.values.map((p) {
+                            return DropdownMenuItem(
+                              value: p,
+                              child: Text(p.displayName),
+                            );
+                          }).toList(),
+                          onChanged: (v) => setState(
+                            () => _selectedPriority = v ?? Priority.medium,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 10),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: DayPart.ordered.map((part) {
+                      final isDark =
+                          Theme.of(context).brightness == Brightness.dark;
+                      final accent = part.accentColor(isDark);
+                      final selected = _selectedDayPart == part;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          avatar: Icon(
+                            part.icon,
+                            size: 14,
+                            color: selected ? Colors.white : accent,
+                          ),
+                          label: Text(
+                            part.displayName,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: selected ? Colors.white : null,
+                            ),
+                          ),
+                          selected: selected,
+                          selectedColor: accent,
+                          onSelected: (_) =>
+                              setState(() => _selectedDayPart = part),
+                        ),
+                      );
+                    }).toList(),
                   ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    for (final opt in const [
+                      ('none', 'Once'),
+                      ('daily', 'Daily'),
+                      ('weekdays', 'Weekdays'),
+                      ('weekly', 'Weekly'),
+                      ('monthly', 'Monthly'),
+                    ])
+                      ChoiceChip(
+                        label: Text(
+                          opt.$2,
+                          style: const TextStyle(fontSize: 10.5),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        selected: _recurrenceRule == opt.$1,
+                        onSelected: (_) =>
+                            setState(() => _recurrenceRule = opt.$1),
+                      ),
+                  ],
+                ),
+                if (_activeGoals.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String?>(
+                    initialValue: _selectedGoalId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Link to Goal (auto-advances progress)',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('None'),
+                      ),
+                      ..._activeGoals.map(
+                        (g) => DropdownMenuItem<String?>(
+                          value: g.id,
+                          child: Text(
+                            g.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ],
+                    onChanged: (v) => setState(() => _selectedGoalId = v),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final st in const [
+                      TaskStatus.notStarted,
+                      TaskStatus.inProgress,
+                      TaskStatus.blocked,
+                    ])
+                      ChoiceChip(
+                        label: Text(
+                          st.displayName,
+                          style: const TextStyle(fontSize: 10.5),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        selected: _selectedStatus == st,
+                        onSelected: (_) => setState(() => _selectedStatus = st),
+                      ),
+                    for (final mins in const [null, 15, 25, 45])
+                      ChoiceChip(
+                        label: Text(
+                          mins == null ? 'Pomodoro: Auto' : '🍅 ${mins}m',
+                          style: const TextStyle(fontSize: 10.5),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        selected: _pomodoroMinutes == mins,
+                        onSelected: (_) =>
+                            setState(() => _pomodoroMinutes = mins),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                AttachmentResearchEditor(
+                  attachments: _attachments,
+                  connectedNoteIds: _connectedNoteIds,
+                  onAttachmentsChanged: (next) =>
+                      setState(() => _attachments = next),
+                  onConnectedNotesChanged: (next) =>
+                      setState(() => _connectedNoteIds = next),
                 ),
               ],
-              onChanged: (v) => setState(() => _selectedGoalId = v),
             ),
-          ],
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final st in const [TaskStatus.notStarted, TaskStatus.inProgress, TaskStatus.blocked])
-                ChoiceChip(
-                  label: Text(st.displayName, style: const TextStyle(fontSize: 10.5)),
-                  visualDensity: VisualDensity.compact,
-                  selected: _selectedStatus == st,
-                  onSelected: (_) => setState(() => _selectedStatus = st),
-                ),
-              for (final mins in const [null, 15, 25, 45])
-                ChoiceChip(
-                  label: Text(mins == null ? 'Pomodoro: Auto' : '🍅 ${mins}m', style: const TextStyle(fontSize: 10.5)),
-                  visualDensity: VisualDensity.compact,
-                  selected: _pomodoroMinutes == mins,
-                  onSelected: (_) => setState(() => _pomodoroMinutes = mins),
-                ),
-            ],
           ),
-          const SizedBox(height: 8),
-          AttachmentResearchEditor(
-            attachments: _attachments,
-            connectedNoteIds: _connectedNoteIds,
-            onAttachmentsChanged: (next) => setState(() => _attachments = next),
-            onConnectedNotesChanged: (next) => setState(() => _connectedNoteIds = next),
-          ),
-          const SizedBox(height: 8),
-          Row(
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               FilterChip(
                 selected: _isTopPriority,
                 label: const Text('Top 3 Focus'),
                 onSelected: (val) => setState(() => _isTopPriority = val),
               ),
-              const Spacer(),
               ElevatedButton(
                 onPressed: _saveTask,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: primaryColor,
                   foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
                 ),
                 child: const Text('Save Task'),
               ),
             ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -506,11 +644,16 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
           const SizedBox(height: 8),
           Row(
             children: [
-              const Text('Target Date:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              const Text(
+                'Target Date:',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
               const SizedBox(width: 8),
               ActionChip(
                 avatar: const Icon(Icons.event, size: 14),
-                label: Text(DateFormat('MMM d, yyyy').format(_reminderTargetDate)),
+                label: Text(
+                  DateFormat('MMM d, yyyy').format(_reminderTargetDate),
+                ),
                 onPressed: () async {
                   final picked = await showDatePicker(
                     context: context,
@@ -518,7 +661,8 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
                     firstDate: DateTime.now(),
                     lastDate: DateTime.now().add(const Duration(days: 730)),
                   );
-                  if (picked != null) setState(() => _reminderTargetDate = picked);
+                  if (picked != null)
+                    setState(() => _reminderTargetDate = picked);
                 },
               ),
             ],
@@ -526,7 +670,10 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
           CheckboxListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            title: const Text('Notify me 5 days before (Lead alert)', style: TextStyle(fontSize: 12)),
+            title: const Text(
+              'Notify me 5 days before (Lead alert)',
+              style: TextStyle(fontSize: 12),
+            ),
             value: _remind5DaysBefore,
             activeColor: primaryColor,
             onChanged: (v) => setState(() => _remind5DaysBefore = v ?? true),
@@ -538,7 +685,9 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
               style: ElevatedButton.styleFrom(
                 backgroundColor: primaryColor,
                 foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
               icon: const Icon(Icons.notifications_active, size: 16),
               label: const Text('Schedule Reminder'),
@@ -565,7 +714,8 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
             controller: _noteContentController,
             maxLines: 4,
             decoration: const InputDecoration(
-              hintText: 'Capture your thoughts, bullet points, or reference notes...',
+              hintText:
+                  'Capture your thoughts, bullet points, or reference notes...',
               border: InputBorder.none,
             ),
           ),
@@ -577,7 +727,9 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog> with SingleTick
               style: ElevatedButton.styleFrom(
                 backgroundColor: primaryColor,
                 foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
               child: const Text('Save Note'),
             ),

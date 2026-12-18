@@ -61,6 +61,19 @@ class _KnowledgeBaseViewState extends State<_KnowledgeBaseView> {
     }
   }
 
+  @override
+  void didUpdateWidget(covariant _KnowledgeBaseView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialTab != oldWidget.initialTab &&
+        widget.initialTab?.toLowerCase() == 'vault' &&
+        !_vaultView) {
+      setState(() {
+        _vaultView = true;
+        _mapView = false;
+      });
+    }
+  }
+
   void _onRemoteSync() {
     if (mounted) {
       context.read<NotesCubit>().loadNotes();

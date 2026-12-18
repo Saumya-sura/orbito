@@ -26,6 +26,8 @@ class TaskTile extends StatefulWidget {
   final VoidCallback? onMoveUpStack;
   final VoidCallback? onScheduleReminder;
   final bool enableDayPartDrag;
+  final bool isSelected;
+  final VoidCallback? onSelect;
 
   const TaskTile({
     super.key,
@@ -44,6 +46,8 @@ class TaskTile extends StatefulWidget {
     this.onMoveUpStack,
     this.onScheduleReminder,
     this.enableDayPartDrag = false,
+    this.isSelected = false,
+    this.onSelect,
   });
 
   @override
@@ -70,6 +74,11 @@ class _TaskTileState extends State<TaskTile> {
           horizontal: isCompact ? 11 : 14,
           vertical: isCompact ? 8 : 12,
         ),
+        borderColor: widget.isSelected
+            ? Theme.of(context).colorScheme.primary
+            : null,
+        elevatedGlow: widget.isSelected,
+        onTap: widget.onSelect,
         child: Column(
           children: [
             Row(

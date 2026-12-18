@@ -93,10 +93,18 @@ class AssistantRepository {
   }
 
   // --- Natural Language Quick Capture ---
-  Future<TaskItem> createFromNaturalLanguage(String input) async {
-    final intent = NaturalLanguageParser.parse(input);
+  Future<TaskItem> createFromNaturalLanguage(
+    String input, {
+    DateTime? defaultPlannedDate,
+  }) async {
+    final intent = NaturalLanguageParser.parse(
+      input,
+      defaultPlannedDate: defaultPlannedDate,
+    );
     final taskId = const Uuid().v4();
-    final dateStr = intent.plannedDate.toIso8601String().split('T').first;
+    final d = intent.plannedDate;
+    final dateStr =
+        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
     // Link goal if title matched
     String? matchedGoalId;

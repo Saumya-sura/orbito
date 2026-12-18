@@ -82,6 +82,63 @@ class HomeWidgetService {
     );
   }
 
+  static final ValueNotifier<
+      ({
+        String path,
+        String fileName,
+        String mimeType,
+        String? title,
+        bool tooLarge,
+        int seq,
+      })?> pendingSharedVaultFileNotifier = ValueNotifier(null);
+  static int _sharedVaultSeq = 0;
+
+  static void triggerSharedVaultFile({
+    required String path,
+    required String fileName,
+    required String mimeType,
+    String? title,
+    bool tooLarge = false,
+  }) {
+    pendingSharedVaultFileNotifier.value = (
+      path: path,
+      fileName: fileName,
+      mimeType: mimeType,
+      title: title,
+      tooLarge: tooLarge,
+      seq: ++_sharedVaultSeq,
+    );
+  }
+
+  /// Normalizes incoming OS Share (`ACTION_SEND` / Web PWA `share_target`) params into
+  /// clean `url` and `title` strings, extracting URLs embedded inside shared `text`.
+  static ({String? url, String? title}) normalizeSharedCaptureParams({
+    String? url,
+    String? text,
+    String? title,
+  }) {
+    var cleanUrl = url?.trim();
+    var cleanTitle = title?.trim();
+    final rawText = text?.trim() ?? '';
+
+    if ((cleanUrl == null || cleanUrl.isEmpty) && rawText.isNotEmpty) {
+      final match = RegExp(r'https?://[^\s]+').firstMatch(rawText);
+      if (match != null) {
+        cleanUrl = match.group(0)!.replaceAll(RegExp(r'[,.;)]+$'), '');
+        if (cleanTitle == null || cleanTitle.isEmpty) {
+          final rem = rawText.replaceFirst(match.group(0)!, '').trim();
+          if (rem.isNotEmpty) cleanTitle = rem;
+        }
+      } else if (cleanTitle == null || cleanTitle.isEmpty) {
+        cleanTitle = rawText;
+      }
+    }
+
+    if (cleanUrl != null && cleanUrl.isEmpty) cleanUrl = null;
+    if (cleanTitle != null && cleanTitle.isEmpty) cleanTitle = null;
+    return (url: cleanUrl, title: cleanTitle);
+  }
+
   static const List<AndroidWidgetCatalogItem> androidWidgetCatalog = [
     AndroidWidgetCatalogItem(
       providerName: quickCaptureWidgetProvider,
@@ -285,6 +342,12 @@ class HomeWidgetService {
     if (host == 'share' || path == '/share') {
       final qp = Map<String, String>.from(uri.queryParameters);
       return Uri(path: '/share', queryParameters: qp).toString();
+    }
+
+    if (host == 'vault' || path == '/vault') {
+      final qp = Map<String, String>.from(uri.queryParameters);
+      qp['tab'] = 'vault';
+      return Uri(path: '/notes', queryParameters: qp).toString();
     }
 
     if (host == 'insights' || path == '/insights') {

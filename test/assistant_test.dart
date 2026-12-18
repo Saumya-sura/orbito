@@ -46,6 +46,32 @@ void main() {
       expect(intent.plannedDate.weekday, DateTime.monday);
       expect(intent.dueTime, '10am');
     });
+
+    test('uses defaultPlannedDate when no date word is present, and preserves explicit words relative to today', () {
+      final refToday = DateTime(2026, 11, 28);
+      final viewingTomorrow = DateTime(2026, 11, 29);
+
+      final implicit = NaturalLanguageParser.parse(
+        'Prepare demo slides high',
+        referenceDate: refToday,
+        defaultPlannedDate: viewingTomorrow,
+      );
+      expect(implicit.plannedDate, viewingTomorrow);
+
+      final explicitToday = NaturalLanguageParser.parse(
+        'Pay electricity bill today',
+        referenceDate: refToday,
+        defaultPlannedDate: viewingTomorrow,
+      );
+      expect(explicitToday.plannedDate, refToday);
+
+      final explicitTomorrow = NaturalLanguageParser.parse(
+        'Call Alex tomorrow at 4pm',
+        referenceDate: refToday,
+        defaultPlannedDate: viewingTomorrow,
+      );
+      expect(explicitTomorrow.plannedDate, viewingTomorrow);
+    });
   });
 
   group('Smart Assistant Suite - WorkloadRealityEvaluation', () {

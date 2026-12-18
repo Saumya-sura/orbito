@@ -135,14 +135,51 @@ class KeyboardShortcutsScreen extends StatelessWidget {
         ],
       ),
       (
+        title: 'PLANNER & HABITS TICKET HOTKEYS',
+        icon: Icons.keyboard_alt_outlined,
+        accent: const Color(0xFF4FB291),
+        items: [
+          _ShortcutItem(
+            keys: const ['J', 'K'],
+            title: 'Select Next / Previous Ticket',
+            description: 'Move highlight down (J) or up (K) across Planner tasks and Habit stacks (ignored while typing).',
+            onTry: () => context.go('/planner'),
+          ),
+          _ShortcutItem(
+            keys: const ['Space'],
+            title: 'Toggle Selected Ticket Done',
+            description: 'Complete or reopen the highlighted task or habit without reaching for the mouse.',
+            onTry: () => context.go('/planner'),
+          ),
+          _ShortcutItem(
+            keys: const ['M', '1-5'],
+            title: 'Move Ticket Between DayPart Buckets',
+            description: 'Open quick DayPart picker and press 1-5 to move into Morning, Afternoon, Evening, Night, or Anytime.',
+            onTry: () => context.go('/habits'),
+          ),
+          _ShortcutItem(
+            keys: const ['F'],
+            title: 'Launch Focus Timer for Selected Ticket',
+            description: 'Start a Pomodoro/Focus session directly for the active task or habit.',
+            onTry: () => context.go('/planner'),
+          ),
+        ],
+      ),
+      (
         title: 'PLANNER DRAG & DROP',
         icon: Icons.view_kanban_outlined,
         accent: const Color(0xFFD4A253),
         items: [
           _ShortcutItem(
+            keys: const ['Drag', 'Up / Down'],
+            title: 'Reorder 1-2-3 Within the Same Lane or Stack',
+            description: 'Drag onto any ticket insertion line (or trailing Move to bottom slot) to lock exact stack_order.',
+            onTry: () => context.go('/planner'),
+          ),
+          _ShortcutItem(
             keys: const ['Drag', 'DayPart Lane'],
-            title: 'Move Tasks Between Morning, Afternoon, Evening, Night & Anytime',
-            description: 'Switch Planner to Day Board for Jira-style cross-lane dragging.',
+            title: 'Move Tasks & Habits Across DayPart Buckets',
+            description: 'Switch Planner or Habits to Day Board (or Stack chips) for Jira-style cross-lane dragging.',
             onTry: () => context.go('/planner'),
           ),
           _ShortcutItem(

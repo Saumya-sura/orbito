@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/services/home_widget_service.dart';
 import '../../features/dashboard/presentation/screens/dashboard_screen.dart';
 import '../../features/planner/presentation/screens/planner_screen.dart';
 import '../../features/habits/presentation/screens/habits_screen.dart';
@@ -61,13 +62,15 @@ final GoRouter appRouter = GoRouter(
         GoRoute(
           path: '/share',
           builder: (context, state) {
-            final url = state.uri.queryParameters['url'] ??
-                state.uri.queryParameters['text'];
-            final title = state.uri.queryParameters['title'];
+            final normalized = HomeWidgetService.normalizeSharedCaptureParams(
+              url: state.uri.queryParameters['url'],
+              text: state.uri.queryParameters['text'],
+              title: state.uri.queryParameters['title'],
+            );
             return DashboardScreen(
               initialAction: 'capture',
-              initialUrl: url,
-              initialTitle: title,
+              initialUrl: normalized.url,
+              initialTitle: normalized.title,
             );
           },
         ),

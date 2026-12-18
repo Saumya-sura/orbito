@@ -9,6 +9,16 @@
     "orientation": "portrait-primary",
     "categories": ["productivity", "lifestyle", "utilities"],
     "prefer_related_applications": false,
+    "share_target": {
+        "action": "./",
+        "method": "GET",
+        "enctype": "application/x-www-form-urlencoded",
+        "params": {
+            "title": "title",
+            "text": "text",
+            "url": "url"
+        }
+    },
     "shortcuts": [
         {
             "name": "Quick Capture",

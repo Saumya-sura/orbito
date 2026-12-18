@@ -127,4 +127,21 @@ class WebFocusBridge {
       return const {};
     }
   }
+
+  /// Strips consumed share-target query params so page refreshes don't re-open dialogs.
+  static void clearCurrentSearchParams() {
+    try {
+      final history = globalContext.getProperty<JSObject?>('history'.toJS);
+      final loc = globalContext.getProperty<JSObject?>('location'.toJS);
+      if (history == null || loc == null) return;
+      final pathname = loc.getProperty<JSString?>('pathname'.toJS)?.toDart ?? '/';
+      final hash = loc.getProperty<JSString?>('hash'.toJS)?.toDart ?? '';
+      history.callMethod<JSAny?>(
+        'replaceState'.toJS,
+        null,
+        ''.toJS,
+        '$pathname$hash'.toJS,
+      );
+    } catch (_) {}
+  }
 }

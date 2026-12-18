@@ -115,6 +115,19 @@ class _OrbitoAppState extends State<OrbitoApp> with WidgetsBindingObserver {
     final route = HomeWidgetService.resolveWidgetRoute(uri);
     final resolved = Uri.tryParse(route);
     final action = resolved?.queryParameters['action'];
+    if (resolved?.path == '/notes' &&
+        resolved?.queryParameters['tab'] == 'vault' &&
+        ((resolved?.queryParameters['sharedPath']?.isNotEmpty ?? false) ||
+            resolved?.queryParameters['tooLarge'] == 'true')) {
+      HomeWidgetService.triggerSharedVaultFile(
+        path: resolved!.queryParameters['sharedPath'] ?? '',
+        fileName: resolved.queryParameters['sharedName'] ?? 'shared_document',
+        mimeType:
+            resolved.queryParameters['sharedMime'] ?? 'application/octet-stream',
+        title: resolved.queryParameters['title'],
+        tooLarge: resolved.queryParameters['tooLarge'] == 'true',
+      );
+    }
     appRouter.go(route);
     if (action != null && action.isNotEmpty) {
       HomeWidgetService.triggerLaunchAction(action);

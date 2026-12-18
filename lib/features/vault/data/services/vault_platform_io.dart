@@ -42,3 +42,26 @@ Future<bool> openOrDownloadPlatformDocument({
     return false;
   }
 }
+
+Future<PickedVaultFile?> consumeSharedPlatformFile({
+  required String path,
+  required String fileName,
+  required String mimeType,
+}) async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android || path.isEmpty) {
+    return null;
+  }
+  try {
+    final raw = await _vaultChannel.invokeMethod<dynamic>('consumeSharedCacheFile', {
+      'path': path,
+    });
+    if (raw is! Uint8List || raw.isEmpty) return null;
+    return PickedVaultFile(
+      fileName: fileName.isNotEmpty ? fileName : 'shared_document',
+      mimeType: mimeType.isNotEmpty ? mimeType : 'application/octet-stream',
+      bytes: raw,
+    );
+  } catch (_) {
+    return null;
+  }
+}

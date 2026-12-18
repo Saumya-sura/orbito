@@ -161,3 +161,10 @@ String _guessMimeType(String fileName) {
   if (lower.endsWith('.json')) return 'application/json';
   return 'application/octet-stream';
 }
+
+Future<PickedVaultFile?> consumeSharedPlatformFile({
+  required String path,
+  required String fileName,
+  required String mimeType,
+}) async =>
+    null;

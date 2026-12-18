@@ -19,8 +19,14 @@ class ParsedTaskIntent {
 }
 
 class NaturalLanguageParser {
-  /// Robust offline-first parser extracting task titles, dates, times, priorities, links, and goal associations
-  static ParsedTaskIntent parse(String input, {DateTime? referenceDate}) {
+  /// Robust offline-first parser extracting task titles, dates, times, priorities, links, and goal associations.
+  /// When the input has no explicit date keyword (`today`, `tomorrow`, etc.), defaults to [defaultPlannedDate]
+  /// (falling back to [referenceDate] / now). Explicit relative date words always resolve relative to [referenceDate] / now.
+  static ParsedTaskIntent parse(
+    String input, {
+    DateTime? referenceDate,
+    DateTime? defaultPlannedDate,
+  }) {
     final now = referenceDate ?? DateTime.now();
     var working = input.trim();
 
@@ -98,7 +104,9 @@ class NaturalLanguageParser {
     }
 
     // 5. Detect Date (e.g. "tomorrow", "today", "next thursday", "in 3 days")
-    DateTime targetDate = DateTime(now.year, now.month, now.day);
+    final fallbackBase = defaultPlannedDate ?? now;
+    DateTime targetDate = DateTime(fallbackBase.year, fallbackBase.month, fallbackBase.day);
+    final nowDay = DateTime(now.year, now.month, now.day);
     final datePatterns = [
       {'regex': RegExp(r'\btomorrow\b', caseSensitive: false), 'days': 1},
       {'regex': RegExp(r'\btoday\b', caseSensitive: false), 'days': 0},
@@ -110,6 +118,7 @@ class NaturalLanguageParser {
       final reg = p['regex'] as RegExp;
       final m = reg.firstMatch(working);
       if (m != null) {
+        targetDate = nowDay;
         if (p['days'] != null) {
           targetDate = targetDate.add(Duration(days: p['days'] as int));
         } else if (p['dynamic'] == true) {

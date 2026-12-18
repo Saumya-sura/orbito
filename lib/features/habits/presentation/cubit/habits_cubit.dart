@@ -1,6 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/services/global_undo_service.dart';
+import '../../../../shared/models/common_enums.dart';
 import '../../../goals/domain/services/goal_progress_linker.dart';
 import '../../data/repositories/habit_repository.dart';
 import '../../domain/models/habit.dart';
@@ -100,6 +101,49 @@ class HabitsCubit extends Cubit<HabitsState> {
       if (h.stackOrder < minOrder) minOrder = h.stackOrder;
     }
     await _repository.saveHabit(habit.copyWith(stackOrder: minOrder - 1));
+    loadHabits();
+  }
+
+  Future<void> moveHabitToDayPart(Habit habit, DayPart targetPart) async {
+    if (habit.dayPart == targetPart) return;
+    await _repository.saveHabit(habit.copyWith(dayPart: targetPart));
+    loadHabits();
+  }
+
+  /// Persists explicit 1-2-3 vertical sequence (`stackOrder = 1..N`) when dragging
+  /// [draggedHabit] above/below [targetHabit] (also updating DayPart if moved across stacks).
+  Future<void> reorderHabitInLane(
+    Habit draggedHabit,
+    Habit targetHabit, {
+    bool insertAfter = false,
+  }) async {
+    if (state is! HabitsLoaded || draggedHabit.id == targetHabit.id) return;
+    final loaded = state as HabitsLoaded;
+    final targetPart = targetHabit.dayPart;
+    final updatedDragged = draggedHabit.dayPart == targetPart
+        ? draggedHabit
+        : draggedHabit.copyWith(dayPart: targetPart);
+
+    final laneStats = loaded.filteredHabits
+        .where((h) => h.habit.dayPart == targetPart)
+        .toList();
+    final laneHabits = [for (final s in laneStats) s.habit];
+
+    final reordered = ItemStackSorter.reorderAroundTarget<Habit>(
+      laneItems: laneHabits,
+      dragged: updatedDragged,
+      target: targetHabit,
+      idOf: (h) => h.id,
+      insertAfter: insertAfter,
+    );
+
+    for (int i = 0; i < reordered.length; i++) {
+      final item = reordered[i];
+      final desiredOrder = i + 1;
+      if (item.id == updatedDragged.id || item.stackOrder != desiredOrder) {
+        await _repository.saveHabit(item.copyWith(stackOrder: desiredOrder));
+      }
+    }
     loadHabits();
   }
 

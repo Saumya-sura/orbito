@@ -490,6 +490,18 @@ class ItemStackSorter {
   }) {
     if (aDone != bDone) return aDone ? 1 : -1;
     if (!aDone && aTop != bTop) return aTop ? -1 : 1;
+
+    // Explicit manual ordering (`stackOrder != 0`):
+    // - Negative (`< 0`, pinned to top) precedes all others.
+    // - Non-zero explicit positions (`1, 2, 3...`) preserve dragged 1-2-3 lane order.
+    final aPinned = aStackOrder < 0;
+    final bPinned = bStackOrder < 0;
+    if (aPinned != bPinned) return aPinned ? -1 : 1;
+    if (aStackOrder != 0 && bStackOrder != 0) {
+      final orderCmp = aStackOrder.compareTo(bStackOrder);
+      if (orderCmp != 0) return orderCmp;
+    }
+
     final statusCmp = aStatus.activeSortRank.compareTo(bStatus.activeSortRank);
     if (statusCmp != 0) return statusCmp;
     final prioCmp = bPriority.index.compareTo(aPriority.index);
@@ -500,5 +512,30 @@ class ItemStackSorter {
       return aCreatedAt.compareTo(bCreatedAt);
     }
     return 0;
+  }
+
+  /// Moves [dragged] cleanly before (or after when [insertAfter] is true) [target]
+  /// within [laneItems], returning the new ordered list for 1-based `stackOrder` assignment.
+  static List<T> reorderAroundTarget<T>({
+    required List<T> laneItems,
+    required T dragged,
+    required T target,
+    required String Function(T item) idOf,
+    bool insertAfter = false,
+  }) {
+    final draggedId = idOf(dragged);
+    final targetId = idOf(target);
+    if (draggedId == targetId) return List<T>.from(laneItems);
+
+    final list = List<T>.from(laneItems)
+      ..removeWhere((item) => idOf(item) == draggedId);
+    final targetIdx = list.indexWhere((item) => idOf(item) == targetId);
+    if (targetIdx < 0) {
+      list.add(dragged);
+      return list;
+    }
+    final insertIdx = (targetIdx + (insertAfter ? 1 : 0)).clamp(0, list.length);
+    list.insert(insertIdx, dragged);
+    return list;
   }
 }

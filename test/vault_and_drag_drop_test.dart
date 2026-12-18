@@ -4,17 +4,29 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:intl/intl.dart';
 import 'package:orbito/core/di/service_locator.dart';
 import 'package:orbito/core/network/supabase_service.dart';
 import 'package:orbito/core/services/app_preferences_controller.dart';
+import 'package:orbito/core/services/home_widget_service.dart';
 import 'package:orbito/core/storage/local_storage_service.dart';
 import 'package:orbito/core/theme/calm_theme.dart';
 import 'package:orbito/core/theme/color_palette.dart';
+import 'package:orbito/features/habits/data/repositories/habit_repository.dart';
+import 'package:orbito/features/habits/domain/models/habit.dart';
+import 'package:orbito/features/habits/presentation/cubit/habits_cubit.dart';
+import 'package:orbito/features/habits/presentation/cubit/habits_state.dart';
+import 'package:orbito/features/habits/presentation/widgets/habits_day_board_view.dart';
+import 'package:orbito/features/planner/data/repositories/planner_repository.dart';
 import 'package:orbito/features/planner/domain/models/task_item.dart';
+import 'package:orbito/features/planner/presentation/cubit/planner_cubit.dart';
+import 'package:orbito/features/planner/presentation/cubit/planner_state.dart';
 import 'package:orbito/features/planner/presentation/widgets/planner_jira_and_timeline_views.dart';
 import 'package:orbito/features/vault/data/repositories/vault_repository.dart';
 import 'package:orbito/features/vault/presentation/widgets/vault_documents_view.dart';
 import 'package:orbito/shared/models/common_enums.dart';
+import 'package:orbito/shared/widgets/quick_capture_dialog.dart';
+import 'package:orbito/shared/widgets/ticket_keyboard_navigator.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -30,6 +42,8 @@ void main() {
       const MethodChannel('plugins.flutter.io/path_provider'),
       (_) async => tempDir.path,
     );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('home_widget'), (_) async => null);
     Hive.init(tempDir.path);
     storage = LocalStorageService();
     await storage.init();
@@ -123,7 +137,7 @@ void main() {
       (tester) async {
         final errors = <String>[];
         final prev = FlutterError.onError;
-        FlutterError.onError = (d) => errors.add(d.exceptionAsString());
+        FlutterError.onError = (d) => errors.add(d.toString().split('\n').take(12).join('\n'));
         tester.view.physicalSize = const Size(320, 640);
         tester.view.devicePixelRatio = 1.0;
 
@@ -238,6 +252,524 @@ void main() {
 
         expect(movedTask?.id, 'drag_task_1');
         expect(targetPart, DayPart.evening);
+      },
+    );
+
+    testWidgets(
+      'Jira HabitsDayBoardView allows dragging a habit ticket from Anytime to Evening and tapping swap menu to Morning',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        HabitWithStats? movedHabit;
+        DayPart? targetPart;
+
+        final habits = [
+          HabitWithStats(
+            habit: Habit(
+              id: 'drag_habit_1',
+              title: 'Read 15 Pages',
+              iconName: DayPart.anytime.habitIconKey,
+              priority: Priority.high,
+              startDate: DateTime(2026, 12, 16),
+              createdAt: DateTime(2026, 12, 16, 8),
+            ),
+            isCompletedToday: false,
+            currentStreak: 4,
+            longestStreak: 9,
+            completionRate: 80,
+            completions: const [],
+          ),
+          HabitWithStats(
+            habit: Habit(
+              id: 'evening_habit_2',
+              title: 'Journal Reflection',
+              iconName: DayPart.evening.habitIconKey,
+              startDate: DateTime(2026, 12, 16),
+              createdAt: DateTime(2026, 12, 16, 20),
+            ),
+            isCompletedToday: false,
+            currentStreak: 2,
+            longestStreak: 5,
+            completionRate: 60,
+            completions: const [],
+          ),
+        ];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CalmTheme.darkThemeFor(OrbitoVisualTheme.spatial),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: HabitsDayBoardView(
+                  habits: habits,
+                  onMoveHabitToDayPart: (item, part) {
+                    movedHabit = item;
+                    targetPart = part;
+                  },
+                  onToggleHabit: (_) {},
+                  onFocusHabit: (_) {},
+                  onAddHabitInDayPart: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('Read 15 Pages'), findsOneWidget);
+        expect(find.text('Journal Reflection'), findsOneWidget);
+
+        // Drag grip handle on Anytime ticket ('Read 15 Pages') onto Evening lane
+        final grip = find.byIcon(Icons.drag_indicator_rounded).last;
+        final eveningTarget = find.text('Evening').last;
+        final gesture = await tester.startGesture(tester.getCenter(grip));
+        await tester.pump(const Duration(milliseconds: 50));
+        await gesture.moveTo(tester.getCenter(eveningTarget));
+        await tester.pump(const Duration(milliseconds: 50));
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        expect(movedHabit?.habit.id, 'drag_habit_1');
+        expect(targetPart, DayPart.evening);
+
+        // Also test 1-tap swap menu moves ticket into Night
+        final swapBtn = find.byIcon(Icons.swap_horiz_rounded).last;
+        await tester.tap(swapBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Night').last);
+        await tester.pumpAndSettle();
+
+        expect(movedHabit?.habit.id, 'drag_habit_1');
+        expect(targetPart, DayPart.night);
+      },
+    );
+
+    test('HabitsCubit.moveHabitToDayPart updates habit DayPart and syncs storage cleanly', () async {
+      final repo = HabitRepository(
+        storage: storage,
+        supabase: sl<SupabaseService>(),
+      );
+      final cubit = HabitsCubit(repo);
+      final habit = Habit(
+        id: 'cubit_daypart_1',
+        title: 'Evening Walk',
+        iconName: DayPart.anytime.habitIconKey,
+        startDate: DateTime(2026, 12, 16),
+        createdAt: DateTime(2026, 12, 16, 10),
+      );
+
+      await cubit.saveHabit(habit);
+      expect(repo.getHabits().singleWhere((h) => h.id == habit.id).dayPart, DayPart.anytime);
+
+      await cubit.moveHabitToDayPart(habit, DayPart.evening);
+      final updated = repo.getHabits().singleWhere((h) => h.id == habit.id);
+      expect(updated.dayPart, DayPart.evening);
+      expect(updated.iconName, DayPart.evening.habitIconKey);
+
+      await cubit.moveHabitToDayPart(updated, DayPart.morning);
+      final morning = repo.getHabits().singleWhere((h) => h.id == habit.id);
+      expect(morning.dayPart, DayPart.morning);
+
+      await cubit.deleteHabit(habit.id);
+      await cubit.close();
+    });
+
+    testWidgets(
+      'QuickCaptureDialog defaults to initialDate (Tomorrow) and renders cleanly at 320px',
+      (tester) async {
+        final errors = <String>[];
+        final prev = FlutterError.onError;
+        FlutterError.onError = (d) => errors.add(d.toString().split('\n').take(12).join('\n'));
+        tester.view.physicalSize = const Size(320, 740);
+        tester.view.devicePixelRatio = 1.0;
+
+        if (!sl.isRegistered<PlannerRepository>()) {
+          sl.registerLazySingleton<PlannerRepository>(
+            () => PlannerRepository(storage: storage, supabase: sl<SupabaseService>()),
+          );
+        }
+
+        final now = DateTime.now();
+        final tomorrow = DateTime(now.year, now.month, now.day).add(const Duration(days: 1));
+        final tomorrowStr = DateFormat('yyyy-MM-dd').format(tomorrow);
+
+        try {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: CalmTheme.darkThemeFor(OrbitoVisualTheme.spatial),
+              home: Scaffold(
+                body: Builder(
+                  builder: (ctx) => Center(
+                    child: ElevatedButton(
+                      onPressed: () {
+                        showModalBottomSheet(
+                          context: ctx,
+                          isScrollControlled: true,
+                          builder: (_) => QuickCaptureDialog(
+                            initialDate: tomorrow,
+                            initialDayPart: DayPart.morning,
+                          ),
+                        );
+                      },
+                      child: const Text('Open Capture'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.text('Open Capture'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+
+          // Verify Tomorrow chip is pre-selected without manual date picking
+          final tomorrowChip = tester.widget<ChoiceChip>(
+            find.widgetWithText(ChoiceChip, 'Tomorrow'),
+          );
+          expect(tomorrowChip.selected, isTrue);
+
+          await tester.enterText(
+            find.byType(TextField).first,
+            'Tomorrow Sprint Check',
+          );
+          await tester.pump();
+          final saveBtn = find.widgetWithText(ElevatedButton, 'Save Task');
+          expect(tester.getRect(saveBtn).bottom, lessThanOrEqualTo(740));
+          await tester.runAsync(() async {
+            tester.widget<ElevatedButton>(saveBtn).onPressed!.call();
+            await Future<void>.delayed(const Duration(milliseconds: 120));
+          });
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+
+          final saved = sl<PlannerRepository>().getTasksForDate(tomorrowStr);
+          expect(saved.any((t) => t.title == 'Tomorrow Sprint Check'), isTrue);
+          await tester.runAsync(() async {
+            for (final t in saved.where((t) => t.title == 'Tomorrow Sprint Check').toList()) {
+              await sl<PlannerRepository>().deleteTask(t.id);
+            }
+          });
+        } finally {
+          FlutterError.onError = prev;
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        }
+        expect(errors, isEmpty);
+      },
+    );
+
+    test('HomeWidgetService normalizes OS/Web share payloads and resolves vault & share routes', () {
+      final fromWhatsapp = HomeWidgetService.normalizeSharedCaptureParams(
+        text: 'Read this spec https://orbito.app/docs/v2), tomorrow',
+      );
+      expect(fromWhatsapp.url, 'https://orbito.app/docs/v2');
+      expect(fromWhatsapp.title, 'Read this spec tomorrow');
+
+      final textOnly = HomeWidgetService.normalizeSharedCaptureParams(
+        text: 'Draft weekly roadmap memo',
+      );
+      expect(textOnly.url, isNull);
+      expect(textOnly.title, 'Draft weekly roadmap memo');
+
+      final vaultRoute = HomeWidgetService.resolveWidgetRoute(
+        Uri.parse('orbito://vault?sharedPath=%2Ftmp%2Fcv.pdf&sharedName=cv.pdf&sharedMime=application%2Fpdf'),
+      );
+      final parsedVault = Uri.parse(vaultRoute);
+      expect(parsedVault.path, '/notes');
+      expect(parsedVault.queryParameters['tab'], 'vault');
+      expect(parsedVault.queryParameters['sharedName'], 'cv.pdf');
+
+      final shareRoute = HomeWidgetService.resolveWidgetRoute(
+        Uri.parse('orbito://share?url=https%3A%2F%2Forbito.app&title=Orbito'),
+      );
+      final parsedShare = Uri.parse(shareRoute);
+      expect(parsedShare.path, '/share');
+      expect(parsedShare.queryParameters['url'], 'https://orbito.app');
+      expect(parsedShare.queryParameters['title'], 'Orbito');
+    });
+
+    test('PlannerCubit & HabitsCubit persist 1-2-3 stackOrder across within-lane reordering', () async {
+      final plannerRepo = PlannerRepository(storage: storage, supabase: sl<SupabaseService>());
+      final date = DateTime(2026, 12, 18);
+      final dateStr = DateFormat('yyyy-MM-dd').format(date);
+
+      final tHigh = TaskItem(
+        id: 't_reorder_high',
+        title: 'High Morning',
+        category: 'Deep Work',
+        plannedDate: dateStr,
+        dueTime: 'morning',
+        priority: Priority.high,
+        createdAt: DateTime(2026, 12, 18, 8),
+      );
+      final tMed = TaskItem(
+        id: 't_reorder_med',
+        title: 'Med Morning',
+        category: 'Deep Work',
+        plannedDate: dateStr,
+        dueTime: 'morning',
+        priority: Priority.medium,
+        createdAt: DateTime(2026, 12, 18, 9),
+      );
+      final tLow = TaskItem(
+        id: 't_reorder_low',
+        title: 'Low Morning',
+        category: 'Deep Work',
+        plannedDate: dateStr,
+        dueTime: 'morning',
+        priority: Priority.low,
+        createdAt: DateTime(2026, 12, 18, 10),
+      );
+
+      for (final t in [tHigh, tMed, tLow]) {
+        await plannerRepo.saveTask(t);
+      }
+
+      final plannerCubit = PlannerCubit(plannerRepo);
+      plannerCubit.loadDate(date);
+      await plannerCubit.reorderTaskInLane(tLow, tHigh);
+      var loaded = plannerCubit.state as PlannerLoaded;
+      var morningIds = loaded.orderedTasks
+          .where((t) => t.dayPart == DayPart.morning)
+          .map((t) => t.id)
+          .toList();
+      expect(morningIds, ['t_reorder_low', 't_reorder_high', 't_reorder_med']);
+
+      // Reorder top item to bottom via insertAfter: true
+      final currentLow = loaded.orderedTasks.firstWhere((t) => t.id == 't_reorder_low');
+      final currentMed = loaded.orderedTasks.firstWhere((t) => t.id == 't_reorder_med');
+      await plannerCubit.reorderTaskInLane(currentLow, currentMed, insertAfter: true);
+      loaded = plannerCubit.state as PlannerLoaded;
+      morningIds = loaded.orderedTasks
+          .where((t) => t.dayPart == DayPart.morning)
+          .map((t) => t.id)
+          .toList();
+      expect(morningIds, ['t_reorder_high', 't_reorder_med', 't_reorder_low']);
+      for (final t in [tHigh, tMed, tLow]) {
+        await plannerRepo.deleteTask(t.id);
+      }
+      await plannerCubit.close();
+
+      final habitRepo = HabitRepository(storage: storage, supabase: sl<SupabaseService>());
+      final hHigh = Habit(
+        id: 'h_reorder_high',
+        title: 'High Evening',
+        category: 'Health',
+        iconName: DayPart.evening.habitIconKey,
+        priority: Priority.high,
+        startDate: DateTime(2026, 12, 18),
+        createdAt: DateTime(2026, 12, 18, 18),
+      );
+      final hLow = Habit(
+        id: 'h_reorder_low',
+        title: 'Low Evening',
+        category: 'Health',
+        iconName: DayPart.evening.habitIconKey,
+        priority: Priority.low,
+        startDate: DateTime(2026, 12, 18),
+        createdAt: DateTime(2026, 12, 18, 19),
+      );
+      await habitRepo.saveHabit(hHigh);
+      await habitRepo.saveHabit(hLow);
+
+      final habitsCubit = HabitsCubit(habitRepo)..loadHabits();
+      await habitsCubit.reorderHabitInLane(hLow, hHigh);
+      final hState = habitsCubit.state as HabitsLoaded;
+      final eveningIds = hState.filteredHabits
+          .where((h) => h.habit.dayPart == DayPart.evening)
+          .map((h) => h.habit.id)
+          .toList();
+      expect(eveningIds, ['h_reorder_low', 'h_reorder_high']);
+      await habitsCubit.deleteHabit(hHigh.id);
+      await habitsCubit.deleteHabit(hLow.id);
+      await habitsCubit.close();
+    });
+
+    testWidgets(
+      'PlannerDayBoardView supports vertical within-lane drag reorder & TicketKeyboardShortcutsScope guards inputs/modals',
+      (tester) async {
+        tester.view.physicalSize = const Size(1150, 760);
+        tester.view.devicePixelRatio = 1.0;
+
+        String? reorderedDraggedId;
+        String? reorderedTargetId;
+        bool? reorderedAfter;
+        String? selectedId;
+        int toggleCalls = 0;
+        int focusCalls = 0;
+        DayPart? quickMovedTo;
+
+        final t1 = TaskItem(
+          id: 'board_t1',
+          title: 'First Morning Ticket',
+          category: 'Deep Work',
+          plannedDate: '2026-12-18',
+          dueTime: 'morning',
+          stackOrder: 1,
+          createdAt: DateTime(2026, 12, 18, 8),
+        );
+        final t2 = TaskItem(
+          id: 'board_t2',
+          title: 'Second Morning Ticket',
+          category: 'Deep Work',
+          plannedDate: '2026-12-18',
+          dueTime: 'morning',
+          stackOrder: 2,
+          createdAt: DateTime(2026, 12, 18, 9),
+        );
+
+        try {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: CalmTheme.darkThemeFor(OrbitoVisualTheme.spatial),
+              home: StatefulBuilder(
+                builder: (ctx, setLocal) {
+                  return TicketKeyboardShortcutsScope(
+                    onStepSelection: (delta) {
+                      setLocal(() {
+                        selectedId = TicketKeyboardShortcutsScope.stepSelectionId<TaskItem>(
+                          items: [t1, t2],
+                          idOf: (t) => t.id,
+                          currentId: selectedId,
+                          delta: delta,
+                        );
+                      });
+                    },
+                    onToggleSelected: () => setLocal(() => toggleCalls++),
+                    onMoveSelected: () async {
+                      final picked = await showDayPartQuickMoveDialog(
+                        ctx,
+                        itemTitle: t1.title,
+                        currentPart: t1.dayPart,
+                      );
+                      if (picked != null) {
+                        setLocal(() => quickMovedTo = picked);
+                      }
+                    },
+                    onFocusSelected: () => setLocal(() => focusCalls++),
+                    child: Scaffold(
+                      body: SingleChildScrollView(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          children: [
+                            const SizedBox(
+                              height: 44,
+                              child: TextField(
+                                key: Key('hotkey_guard_input'),
+                                decoration: InputDecoration(hintText: 'Search'),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            TicketKeyboardHintBar(
+                              selectedTitle: selectedId == t1.id
+                                  ? t1.title
+                                  : (selectedId == t2.id ? t2.title : null),
+                              primaryColor: CalmColors.darkPrimary,
+                            ),
+                            const SizedBox(height: 8),
+                            PlannerDayBoardView(
+                              tasks: [t1, t2],
+                              selectedTaskId: selectedId,
+                              onSelectTask: (t) => setLocal(() => selectedId = t.id),
+                              onMoveTaskToDayPart: (_, _) {},
+                              onReorderTaskInLane: (dragged, target, {bool insertAfter = false}) {
+                                reorderedDraggedId = dragged.id;
+                                reorderedTargetId = target.id;
+                                reorderedAfter = insertAfter;
+                              },
+                              onToggleTask: (_) {},
+                              onFocusTask: (_) {},
+                              onAddTaskInDayPart: (_) {},
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          // 1) Drag Second Morning Ticket vertically onto First Morning Ticket's reorder slot.
+          final dragStart = tester.getCenter(find.text('Second Morning Ticket'));
+          final dragEnd = tester.getCenter(find.text('First Morning Ticket'));
+          final gesture = await tester.startGesture(dragStart);
+          await tester.pump(const Duration(milliseconds: 600));
+          await gesture.moveTo(dragEnd);
+          await tester.pump();
+          await gesture.up();
+          await tester.pumpAndSettle();
+
+          expect(reorderedDraggedId, 'board_t2');
+          expect(reorderedTargetId, 'board_t1');
+          expect(reorderedAfter, isFalse);
+
+          // 2) Single-key J/K/Space/F works cleanly outside TextField.
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.keyJ);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.keyJ);
+          await tester.pump();
+          expect(selectedId, 'board_t1');
+          expect(find.text('Active: First Morning Ticket'), findsOneWidget);
+
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.keyJ);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.keyJ);
+          await tester.pump();
+          expect(selectedId, 'board_t2');
+
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.keyK);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.keyK);
+          await tester.pump();
+          expect(selectedId, 'board_t1');
+
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.keyF);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.keyF);
+          await tester.pump();
+          expect(toggleCalls, 1);
+          expect(focusCalls, 1);
+
+          // 3) Ctrl+J modifier guard & EditableText focus guard do not steal hotkeys.
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.keyJ);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.keyJ);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          await tester.pump();
+          expect(selectedId, 'board_t1');
+
+          await tester.tap(find.byKey(const Key('hotkey_guard_input')));
+          await tester.pump();
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.keyJ);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.keyJ);
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+          await tester.pump();
+          expect(selectedId, 'board_t1');
+          expect(toggleCalls, 1);
+
+          // Unfocus TextField so M quick-move dialog opens and accepts digit 2 -> Afternoon.
+          FocusManager.instance.primaryFocus?.unfocus();
+          await tester.pump();
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.keyM);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.keyM);
+          await tester.pumpAndSettle();
+          expect(find.textContaining('Move "First Morning Ticket"'), findsOneWidget);
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.digit2);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.digit2);
+          await tester.pumpAndSettle();
+          expect(quickMovedTo, DayPart.afternoon);
+        } finally {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        }
       },
     );
   });

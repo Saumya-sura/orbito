@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/di/service_locator.dart';
 import '../../../../core/network/supabase_service.dart';
+import '../../../../core/services/home_widget_service.dart';
 import '../../../../core/sync/sync_manager.dart';
 import '../../../../core/theme/color_palette.dart';
 import '../../../../shared/widgets/calm_card.dart';
@@ -23,25 +24,61 @@ class _VaultDocumentsViewState extends State<VaultDocumentsView> {
   bool _busyUpload = false;
   String? _loadingDocId;
 
+  int _lastSharedSeq = 0;
+
   @override
   void initState() {
     super.initState();
     if (sl.isRegistered<SyncManager>()) {
       sl<SyncManager>().dataRevision.addListener(_onRevision);
     }
+    HomeWidgetService.pendingSharedVaultFileNotifier.addListener(_onIncomingShare);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _consumePendingSharedFile());
   }
 
   void _onRevision() {
     if (mounted) setState(() {});
   }
 
+  void _onIncomingShare() {
+    if (mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _consumePendingSharedFile());
+    }
+  }
+
   @override
   void dispose() {
+    HomeWidgetService.pendingSharedVaultFileNotifier.removeListener(_onIncomingShare);
     if (sl.isRegistered<SyncManager>()) {
       sl<SyncManager>().dataRevision.removeListener(_onRevision);
     }
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _consumePendingSharedFile() async {
+    final pending = HomeWidgetService.pendingSharedVaultFileNotifier.value;
+    if (pending == null || pending.seq == _lastSharedSeq || !mounted) return;
+    _lastSharedSeq = pending.seq;
+    HomeWidgetService.pendingSharedVaultFileNotifier.value = null;
+
+    if (pending.tooLarge) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Shared file exceeds the 25 MB Vault limit.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    final picked = await consumeSharedPlatformFile(
+      path: pending.path,
+      fileName: pending.fileName,
+      mimeType: pending.mimeType,
+    );
+    if (!mounted || picked == null) return;
+    await _promptAndSavePickedFile(picked, initialTitle: pending.title);
   }
 
   VaultRepository? get _repo =>
@@ -54,26 +91,40 @@ class _VaultDocumentsViewState extends State<VaultDocumentsView> {
     setState(() => _busyUpload = true);
     try {
       final picked = await pickPlatformDocument();
-      if (!mounted) return;
-      if (picked == null) {
-        setState(() => _busyUpload = false);
+      if (!mounted || picked == null) {
+        if (mounted) setState(() => _busyUpload = false);
         return;
       }
+      await _promptAndSavePickedFile(picked);
+    } finally {
+      if (mounted) setState(() => _busyUpload = false);
+    }
+  }
 
+  Future<void> _promptAndSavePickedFile(
+    PickedVaultFile picked, {
+    String? initialTitle,
+  }) async {
+    final repo = _repo;
+    if (repo == null) return;
+    if (mounted) setState(() => _busyUpload = true);
+    try {
       if (picked.bytes.length > 25 * 1024 * 1024) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('File exceeds 25 MB limit per vault item.'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-        setState(() => _busyUpload = false);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('File exceeds 25 MB limit per vault item.'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
         return;
       }
 
-      final titleCtrl = TextEditingController(
-        text: _stripExtension(picked.fileName),
-      );
+      final defaultLabel = (initialTitle != null && initialTitle.trim().isNotEmpty)
+          ? initialTitle.trim()
+          : _stripExtension(picked.fileName);
+      final titleCtrl = TextEditingController(text: defaultLabel);
       final notesCtrl = TextEditingController();
       var chosenCategory = picked.fileName.toLowerCase().contains('resume') ||
               picked.fileName.toLowerCase().contains('cv')
@@ -157,7 +208,6 @@ class _VaultDocumentsViewState extends State<VaultDocumentsView> {
       notesCtrl.dispose();
 
       if (confirmed != true || !mounted) {
-        setState(() => _busyUpload = false);
         return;
       }
 

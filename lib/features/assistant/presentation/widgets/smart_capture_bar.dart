@@ -7,8 +7,13 @@ import 'voice_capture_sheet.dart';
 
 class SmartCaptureBar extends StatefulWidget {
   final Function(String input) onSubmit;
+  final DateTime? defaultDate;
 
-  const SmartCaptureBar({super.key, required this.onSubmit});
+  const SmartCaptureBar({
+    super.key,
+    required this.onSubmit,
+    this.defaultDate,
+  });
 
   @override
   State<SmartCaptureBar> createState() => _SmartCaptureBarState();
@@ -27,11 +32,28 @@ class _SmartCaptureBarState extends State<SmartCaptureBar> {
   void _onChanged(String val) {
     if (val.trim().length > 3) {
       setState(() {
-        _previewIntent = NaturalLanguageParser.parse(val);
+        _previewIntent = NaturalLanguageParser.parse(
+          val,
+          defaultPlannedDate: widget.defaultDate,
+        );
       });
     } else {
       setState(() {
         _previewIntent = null;
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant SmartCaptureBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.defaultDate != widget.defaultDate &&
+        _controller.text.trim().length > 3) {
+      setState(() {
+        _previewIntent = NaturalLanguageParser.parse(
+          _controller.text,
+          defaultPlannedDate: widget.defaultDate,
+        );
       });
     }
   }

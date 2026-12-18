@@ -21,3 +21,10 @@ Future<bool> openOrDownloadPlatformDocument({
   bool forceDownload = false,
 }) async =>
     false;
+
+Future<PickedVaultFile?> consumeSharedPlatformFile({
+  required String path,
+  required String fileName,
+  required String mimeType,
+}) async =>
+    null;

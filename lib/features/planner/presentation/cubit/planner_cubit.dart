@@ -105,6 +105,48 @@ class PlannerCubit extends Cubit<PlannerState> {
     loadDate(loaded.selectedDate);
   }
 
+  /// Persists explicit 1-2-3 vertical sequence (`stackOrder = 1..N`) when dragging
+  /// [draggedTask] above/below [targetTask] (also updating DayPart if moved across buckets).
+  Future<void> reorderTaskInLane(
+    TaskItem draggedTask,
+    TaskItem targetTask, {
+    bool insertAfter = false,
+  }) async {
+    if (state is! PlannerLoaded || draggedTask.id == targetTask.id) return;
+    final loaded = state as PlannerLoaded;
+    final targetPart = targetTask.dayPart;
+    final moved = draggedTask.dayPart == targetPart
+        ? draggedTask
+        : draggedTask.copyWith(
+            dayPart: targetPart,
+            clearDueTime: targetPart == DayPart.anytime,
+          );
+
+    final laneItems = loaded.orderedTasks
+        .where((t) =>
+            t.dayPart == targetPart &&
+            t.isTopPriority == targetTask.isTopPriority &&
+            t.isCompleted == targetTask.isCompleted)
+        .toList();
+
+    final reordered = ItemStackSorter.reorderAroundTarget<TaskItem>(
+      laneItems: laneItems,
+      dragged: moved,
+      target: targetTask,
+      idOf: (t) => t.id,
+      insertAfter: insertAfter,
+    );
+
+    for (int i = 0; i < reordered.length; i++) {
+      final item = reordered[i];
+      final desiredOrder = i + 1;
+      if (item.id == moved.id || item.stackOrder != desiredOrder) {
+        await _repository.saveTask(item.copyWith(stackOrder: desiredOrder));
+      }
+    }
+    loadDate(loaded.selectedDate);
+  }
+
   Future<void> deleteTask(String taskId) async {
     final existing = _repository.getAllTasks().where((t) => t.id == taskId).firstOrNull;
     final rec = _repository.getTaskRecurrence(taskId);

@@ -8,9 +8,11 @@ import '../../../../core/sync/sync_manager.dart';
 import '../../../../core/theme/color_palette.dart';
 import '../../../../shared/models/common_enums.dart';
 import '../../../../shared/widgets/calm_card.dart';
+import '../../../../shared/widgets/day_part_kanban_board.dart';
 import '../../../../shared/widgets/orbito_ambient_canvas.dart';
 import '../../../../shared/widgets/day_part_badge.dart';
 import '../../../../shared/widgets/priority_chip.dart';
+import '../../../../shared/widgets/ticket_keyboard_navigator.dart';
 import '../../data/repositories/habit_repository.dart';
 import '../../domain/models/habit.dart';
 import '../../domain/models/habit_completion.dart';
@@ -20,6 +22,7 @@ import '../widgets/calendar_habit_heatmap.dart';
 import '../widgets/habit_card.dart';
 import '../widgets/habit_form_dialog.dart';
 import '../widgets/habit_period_summary_card.dart';
+import '../widgets/habits_day_board_view.dart';
 import 'habit_detail_screen.dart';
 
 class HabitsScreen extends StatelessWidget {
@@ -43,8 +46,72 @@ class _HabitsView extends StatefulWidget {
 
 class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  String _dailyViewMode = 'stacks'; // 'stacks' | 'board'
   DayPart? _selectedDayPartFilter;
   final Set<DayPart> _collapsedStacks = {};
+  String? _selectedHabitId;
+
+  List<HabitWithStats> _keyboardVisibleHabits(HabitsLoaded state) {
+    final parts = (_dailyViewMode != 'board' && _selectedDayPartFilter != null)
+        ? [_selectedDayPartFilter!]
+        : DayPart.ordered;
+    return [
+      for (final part in parts)
+        ...state.filteredHabits.where((h) => h.habit.dayPart == part),
+    ];
+  }
+
+  HabitWithStats? _resolveSelectedHabit() {
+    final cubitState = context.read<HabitsCubit>().state;
+    if (cubitState is! HabitsLoaded) return null;
+    return TicketKeyboardShortcutsScope.findSelectedItem<HabitWithStats>(
+      items: _keyboardVisibleHabits(cubitState),
+      idOf: (h) => h.habit.id,
+      currentId: _selectedHabitId,
+    );
+  }
+
+  void _stepHabitSelection(int delta) {
+    final cubitState = context.read<HabitsCubit>().state;
+    if (cubitState is! HabitsLoaded) return;
+    final nextId = TicketKeyboardShortcutsScope.stepSelectionId<HabitWithStats>(
+      items: _keyboardVisibleHabits(cubitState),
+      idOf: (h) => h.habit.id,
+      currentId: _selectedHabitId,
+      delta: delta,
+    );
+    if (nextId != null && nextId != _selectedHabitId) {
+      setState(() => _selectedHabitId = nextId);
+    }
+  }
+
+  void _toggleSelectedHabit() {
+    final selected = _resolveSelectedHabit();
+    if (selected != null) {
+      final todayStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      context.read<HabitsCubit>().toggleHabitForDate(selected.habit.id, todayStr);
+    }
+  }
+
+  Future<void> _moveSelectedHabit() async {
+    final selected = _resolveSelectedHabit();
+    if (selected == null) return;
+    final picked = await showDayPartQuickMoveDialog(
+      context,
+      itemTitle: selected.habit.title,
+      currentPart: selected.habit.dayPart,
+    );
+    if (picked != null && mounted) {
+      context.read<HabitsCubit>().moveHabitToDayPart(selected.habit, picked);
+    }
+  }
+
+  void _focusSelectedHabit() {
+    final selected = _resolveSelectedHabit();
+    if (selected != null) {
+      _focusHabit(selected.habit);
+    }
+  }
 
   @override
   void initState() {
@@ -84,6 +151,61 @@ class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderState
   void _focusHabit(Habit habit) {
     final encodedTitle = Uri.encodeComponent(habit.title);
     context.go('/focus?mode=pomodoro&title=$encodedTitle&minutes=${habit.pomodoroMinutes}');
+  }
+
+  void _openHabitDetail(BuildContext context, HabitWithStats hws) {
+    final cubit = context.read<HabitsCubit>();
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (ctx) => HabitDetailScreen(
+          item: hws,
+          onToggleDate: (dStr) => cubit.toggleHabitForDate(hws.habit.id, dStr),
+          onUpdate: (updated) => cubit.saveHabit(updated),
+          onDelete: () => cubit.deleteHabit(hws.habit.id),
+        ),
+      ),
+    );
+  }
+
+  Widget _modeSwitchButton(
+    String mode,
+    String label,
+    IconData icon,
+    Color primaryColor,
+  ) {
+    final selected = _dailyViewMode == mode;
+    return InkWell(
+      onTap: () => setState(() => _dailyViewMode = mode),
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 11),
+        decoration: BoxDecoration(
+          color: selected ? primaryColor.withValues(alpha: 0.14) : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? primaryColor : Colors.grey.withValues(alpha: 0.25),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: selected ? primaryColor : Colors.grey),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: selected ? primaryColor : Colors.grey,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _completeStack(
@@ -184,7 +306,13 @@ class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderState
     final todayStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
     final isMobile = MediaQuery.sizeOf(context).width < 800;
 
-    return Scaffold(
+    return TicketKeyboardShortcutsScope(
+      isEnabled: () => _tabController.index == 0,
+      onStepSelection: _stepHabitSelection,
+      onToggleSelected: _toggleSelectedHabit,
+      onMoveSelected: _moveSelectedHabit,
+      onFocusSelected: _focusSelectedHabit,
+      child: Scaffold(
       backgroundColor: context.orbitoScaffoldBg,
       appBar: AppBar(
         title: const Text('Habits & Consistency'),
@@ -437,6 +565,18 @@ class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderState
                       ];
                     }(),
 
+                    // Stack vs Jira Day Board Switcher
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        _modeSwitchButton('stacks', 'Stack List', Icons.layers_rounded, primaryColor),
+                        _modeSwitchButton('board', 'Day Board', Icons.view_kanban_outlined, primaryColor),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+
                     // Category Chips
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
@@ -458,7 +598,44 @@ class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderState
                     ),
                     const SizedBox(height: 12),
 
-                    // Time of Day Filter Chips
+                    if (!isMobile) ...[
+                      TicketKeyboardHintBar(
+                        selectedTitle: TicketKeyboardShortcutsScope.findSelectedItem<HabitWithStats>(
+                          items: _keyboardVisibleHabits(state),
+                          idOf: (h) => h.habit.id,
+                          currentId: _selectedHabitId,
+                        )?.habit.title,
+                        primaryColor: primaryColor,
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+
+                    if (_dailyViewMode == 'board')
+                      HabitsDayBoardView(
+                        habits: habits,
+                        onMoveHabitToDayPart: (item, part) =>
+                            context.read<HabitsCubit>().moveHabitToDayPart(item.habit, part),
+                        onReorderHabitInLane: (dragged, target, {bool insertAfter = false}) =>
+                            context.read<HabitsCubit>().reorderHabitInLane(
+                                  dragged.habit,
+                                  target.habit,
+                                  insertAfter: insertAfter,
+                                ),
+                        selectedHabitId: _selectedHabitId,
+                        onSelectHabit: (item) =>
+                            setState(() => _selectedHabitId = item.habit.id),
+                        onToggleHabit: (item) =>
+                            context.read<HabitsCubit>().toggleHabitForDate(item.habit.id, todayStr),
+                        onFocusHabit: (item) => _focusHabit(item.habit),
+                        onTapHabit: (item) {
+                          setState(() => _selectedHabitId = item.habit.id);
+                          _openHabitDetail(context, item);
+                        },
+                        onAddHabitInDayPart: (part) =>
+                            _openCreateDialog(context, initialDayPart: part),
+                      )
+                    else ...[
+                    // Time of Day Filter Chips (also act as quick drop targets when dragging)
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
@@ -477,23 +654,35 @@ class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderState
                             final accent = part.accentColor(isDark);
                             return Padding(
                               padding: const EdgeInsets.only(right: 6),
-                              child: ChoiceChip(
-                                avatar: Icon(
-                                  part.icon,
-                                  size: 14,
-                                  color: isSelected ? Colors.white : accent,
-                                ),
-                                label: Text(
-                                  '${part.shortLabel} ($count)',
-                                  style: TextStyle(
-                                    color: isSelected ? Colors.white : null,
-                                  ),
-                                ),
-                                selected: isSelected,
-                                selectedColor: accent,
-                                onSelected: (_) => setState(() {
-                                  _selectedDayPartFilter = isSelected ? null : part;
-                                }),
+                              child: DragTarget<HabitWithStats>(
+                                onWillAcceptWithDetails: (details) =>
+                                    details.data.habit.dayPart != part,
+                                onAcceptWithDetails: (details) =>
+                                    context.read<HabitsCubit>().moveHabitToDayPart(
+                                          details.data.habit,
+                                          part,
+                                        ),
+                                builder: (context, candidateData, _) {
+                                  final hovering = candidateData.isNotEmpty;
+                                  return ChoiceChip(
+                                    avatar: Icon(
+                                      part.icon,
+                                      size: 14,
+                                      color: (isSelected || hovering) ? Colors.white : accent,
+                                    ),
+                                    label: Text(
+                                      '${part.shortLabel} ($count)',
+                                      style: TextStyle(
+                                        color: (isSelected || hovering) ? Colors.white : null,
+                                      ),
+                                    ),
+                                    selected: isSelected || hovering,
+                                    selectedColor: accent,
+                                    onSelected: (_) => setState(() {
+                                      _selectedDayPartFilter = isSelected ? null : part;
+                                    }),
+                                  );
+                                },
                               ),
                             );
                           }),
@@ -544,9 +733,7 @@ class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderState
                         final currentPart = DayPart.current();
                         final partsToShow = _selectedDayPartFilter != null
                             ? [_selectedDayPartFilter!]
-                            : DayPart.ordered.where(
-                                (p) => habits.any((h) => h.habit.dayPart == p),
-                              ).toList();
+                            : DayPart.ordered;
 
                         return partsToShow.map((part) {
                           final stackItems = habits
@@ -563,183 +750,241 @@ class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderState
                               : doneCount / stackItems.length;
 
                           return Padding(
-                            padding: const EdgeInsets.only(bottom: 14),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                // Stack Header Card
-                                InkWell(
-                                  borderRadius: BorderRadius.circular(12),
-                                  onTap: () => setState(() {
-                                    if (isCollapsed) {
-                                      _collapsedStacks.remove(part);
-                                    } else {
-                                      _collapsedStacks.add(part);
-                                    }
-                                  }),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 10,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: accent.withValues(alpha: isDark ? 0.14 : 0.09),
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(
-                                        color: isNow
-                                            ? accent.withValues(alpha: 0.6)
-                                            : accent.withValues(alpha: 0.22),
-                                      ),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Icon(part.icon, size: 17, color: accent),
-                                            const SizedBox(width: 8),
-                                            Expanded(
-                                              child: Column(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: DragTarget<HabitWithStats>(
+                              onWillAcceptWithDetails: (details) =>
+                                  details.data.habit.dayPart != part,
+                              onAcceptWithDetails: (details) {
+                                context.read<HabitsCubit>().moveHabitToDayPart(
+                                      details.data.habit,
+                                      part,
+                                    );
+                                if (isCollapsed) {
+                                  setState(() => _collapsedStacks.remove(part));
+                                }
+                              },
+                              builder: (context, candidateData, _) {
+                                final isHovered = candidateData.isNotEmpty;
+                                return AnimatedContainer(
+                                  duration: const Duration(milliseconds: 140),
+                                  padding: isHovered ? const EdgeInsets.all(6) : EdgeInsets.zero,
+                                  decoration: isHovered
+                                      ? BoxDecoration(
+                                          color: accent.withValues(alpha: isDark ? 0.14 : 0.08),
+                                          borderRadius: BorderRadius.circular(14),
+                                          border: Border.all(color: accent, width: 1.8),
+                                        )
+                                      : null,
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      // Stack Header Card
+                                      InkWell(
+                                        borderRadius: BorderRadius.circular(12),
+                                        onTap: () => setState(() {
+                                          if (isCollapsed) {
+                                            _collapsedStacks.remove(part);
+                                          } else {
+                                            _collapsedStacks.add(part);
+                                          }
+                                        }),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                            vertical: 10,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: accent.withValues(alpha: isDark ? 0.14 : 0.09),
+                                            borderRadius: BorderRadius.circular(12),
+                                            border: Border.all(
+                                              color: isHovered
+                                                  ? accent
+                                                  : (isNow
+                                                      ? accent.withValues(alpha: 0.6)
+                                                      : accent.withValues(alpha: 0.22)),
+                                            ),
+                                          ),
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Row(
                                                 children: [
-                                                  Row(
-                                                    children: [
-                                                      Flexible(
-                                                        child: Text(
-                                                          '${part.displayName} Stack',
-                                                          style: const TextStyle(
-                                                            fontSize: 13,
-                                                            fontWeight: FontWeight.w800,
-                                                          ),
-                                                          overflow: TextOverflow.ellipsis,
-                                                        ),
-                                                      ),
-                                                      if (isNow) ...[
-                                                        const SizedBox(width: 6),
-                                                        Container(
-                                                          padding: const EdgeInsets.symmetric(
-                                                            horizontal: 5,
-                                                            vertical: 1,
-                                                          ),
-                                                          decoration: BoxDecoration(
-                                                            color: accent,
-                                                            borderRadius: BorderRadius.circular(4),
-                                                          ),
-                                                          child: const Text(
-                                                            'NOW',
-                                                            style: TextStyle(
-                                                              fontSize: 9,
-                                                              fontWeight: FontWeight.w800,
-                                                              color: Colors.white,
+                                                  Icon(part.icon, size: 17, color: accent),
+                                                  const SizedBox(width: 8),
+                                                  Expanded(
+                                                    child: Column(
+                                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                                      children: [
+                                                        Row(
+                                                          children: [
+                                                            Flexible(
+                                                              child: Text(
+                                                                '${part.displayName} Stack',
+                                                                style: const TextStyle(
+                                                                  fontSize: 13,
+                                                                  fontWeight: FontWeight.w800,
+                                                                ),
+                                                                overflow: TextOverflow.ellipsis,
+                                                              ),
                                                             ),
+                                                            if (isNow) ...[
+                                                              const SizedBox(width: 6),
+                                                              Container(
+                                                                padding: const EdgeInsets.symmetric(
+                                                                  horizontal: 5,
+                                                                  vertical: 1,
+                                                                ),
+                                                                decoration: BoxDecoration(
+                                                                  color: accent,
+                                                                  borderRadius: BorderRadius.circular(4),
+                                                                ),
+                                                                child: const Text(
+                                                                  'NOW',
+                                                                  style: TextStyle(
+                                                                    fontSize: 9,
+                                                                    fontWeight: FontWeight.w800,
+                                                                    color: Colors.white,
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                            ],
+                                                          ],
+                                                        ),
+                                                        Text(
+                                                          isHovered
+                                                              ? 'Release to move habit into ${part.displayName}'
+                                                              : (stackItems.isEmpty
+                                                                  ? '${part.timeRangeLabel} • Drop habit here'
+                                                                  : '${part.timeRangeLabel} • $doneCount/${stackItems.length} done'),
+                                                          style: TextStyle(
+                                                            fontSize: 10,
+                                                            fontWeight: isHovered
+                                                                ? FontWeight.w700
+                                                                : FontWeight.normal,
+                                                            color: isHovered ? accent : Colors.grey,
                                                           ),
                                                         ),
                                                       ],
-                                                    ],
-                                                  ),
-                                                  Text(
-                                                    '${part.timeRangeLabel} • $doneCount/${stackItems.length} done',
-                                                    style: const TextStyle(
-                                                      fontSize: 10,
-                                                      color: Colors.grey,
                                                     ),
                                                   ),
+                                                  if (pendingCount > 0)
+                                                    TextButton.icon(
+                                                      onPressed: () => _completeStack(
+                                                        context,
+                                                        stackItems,
+                                                        todayStr,
+                                                      ),
+                                                      icon: Icon(Icons.done_all_rounded, size: 14, color: accent),
+                                                      label: Text(
+                                                        'Complete',
+                                                        style: TextStyle(
+                                                          fontSize: 11,
+                                                          fontWeight: FontWeight.w700,
+                                                          color: accent,
+                                                        ),
+                                                      ),
+                                                      style: TextButton.styleFrom(
+                                                        visualDensity: VisualDensity.compact,
+                                                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                                                      ),
+                                                    ),
+                                                  IconButton(
+                                                    tooltip: 'Add habit to ${part.displayName}',
+                                                    visualDensity: VisualDensity.compact,
+                                                    icon: Icon(Icons.add_circle_outline_rounded, size: 18, color: accent),
+                                                    onPressed: () => _openCreateDialog(
+                                                      context,
+                                                      initialDayPart: part,
+                                                    ),
+                                                  ),
+                                                  if (stackItems.isNotEmpty)
+                                                    Icon(
+                                                      isCollapsed
+                                                          ? Icons.expand_more_rounded
+                                                          : Icons.expand_less_rounded,
+                                                      size: 18,
+                                                      color: Colors.grey,
+                                                    ),
                                                 ],
                                               ),
-                                            ),
-                                            if (pendingCount > 0)
-                                              TextButton.icon(
-                                                onPressed: () => _completeStack(
-                                                  context,
-                                                  stackItems,
-                                                  todayStr,
-                                                ),
-                                                icon: Icon(Icons.done_all_rounded, size: 14, color: accent),
-                                                label: Text(
-                                                  'Complete',
-                                                  style: TextStyle(
-                                                    fontSize: 11,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: accent,
+                                              if (stackItems.isNotEmpty) ...[
+                                                const SizedBox(height: 6),
+                                                ClipRRect(
+                                                  borderRadius: BorderRadius.circular(3),
+                                                  child: LinearProgressIndicator(
+                                                    value: stackProgress,
+                                                    minHeight: 4,
+                                                    backgroundColor: accent.withValues(alpha: 0.15),
+                                                    valueColor: AlwaysStoppedAnimation<Color>(accent),
                                                   ),
                                                 ),
-                                                style: TextButton.styleFrom(
-                                                  visualDensity: VisualDensity.compact,
-                                                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                                                ),
-                                              ),
-                                            IconButton(
-                                              tooltip: 'Add habit to ${part.displayName}',
-                                              visualDensity: VisualDensity.compact,
-                                              icon: Icon(Icons.add_circle_outline_rounded, size: 18, color: accent),
-                                              onPressed: () => _openCreateDialog(
-                                                context,
-                                                initialDayPart: part,
-                                              ),
-                                            ),
-                                            Icon(
-                                              isCollapsed
-                                                  ? Icons.expand_more_rounded
-                                                  : Icons.expand_less_rounded,
-                                              size: 18,
-                                              color: Colors.grey,
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 6),
-                                        ClipRRect(
-                                          borderRadius: BorderRadius.circular(3),
-                                          child: LinearProgressIndicator(
-                                            value: stackProgress,
-                                            minHeight: 4,
-                                            backgroundColor: accent.withValues(alpha: 0.15),
-                                            valueColor: AlwaysStoppedAnimation<Color>(accent),
+                                              ],
+                                            ],
                                           ),
+                                        ),
+                                      ),
+                                      if (!isCollapsed && stackItems.isNotEmpty) ...[
+                                        const SizedBox(height: 8),
+                                        ...stackItems.map((hws) {
+                                          return StackReorderSlot<HabitWithStats>(
+                                            item: hws,
+                                            accent: accent,
+                                            isSameItem: (dragged) => dragged.habit.id == hws.habit.id,
+                                            onReorderBefore: (dragged) =>
+                                                context.read<HabitsCubit>().reorderHabitInLane(
+                                                      dragged.habit,
+                                                      hws.habit,
+                                                    ),
+                                            child: HabitCard(
+                                              item: hws,
+                                              enableDayPartDrag: true,
+                                              isSelected: _selectedHabitId == hws.habit.id,
+                                              onToggle: () {
+                                                context.read<HabitsCubit>().toggleHabitForDate(hws.habit.id, todayStr);
+                                              },
+                                              onUseShield: () => _showFreezeReasonDialog(context, hws, todayStr),
+                                              onLogJournal: () => _showMicroJournalDialog(context, hws, todayStr),
+                                              onFocusHabit: () => _focusHabit(hws.habit),
+                                              onCycleStatus: () => context.read<HabitsCubit>().cycleHabitWorkflowStatus(hws.habit),
+                                              onMoveUpStack: () => context.read<HabitsCubit>().moveHabitToTopOfStack(hws.habit),
+                                              onAssignDayPart: (targetPart) =>
+                                                  context.read<HabitsCubit>().moveHabitToDayPart(hws.habit, targetPart),
+                                              onTap: () {
+                                                setState(() => _selectedHabitId = hws.habit.id);
+                                                _openHabitDetail(context, hws);
+                                              },
+                                            ),
+                                          );
+                                        }),
+                                        Builder(
+                                          builder: (_) {
+                                            final bottomTarget = stackItems.lastWhere(
+                                              (h) => !h.isCompletedToday,
+                                              orElse: () => stackItems.last,
+                                            );
+                                            return TrailingLaneDropZone<HabitWithStats>(
+                                              accent: accent,
+                                              isSameItem: (dragged) =>
+                                                  dragged.habit.id == bottomTarget.habit.id,
+                                              onDrop: (dragged) =>
+                                                  context.read<HabitsCubit>().reorderHabitInLane(
+                                                        dragged.habit,
+                                                        bottomTarget.habit,
+                                                        insertAfter: true,
+                                                      ),
+                                            );
+                                          },
                                         ),
                                       ],
-                                    ),
+                                    ],
                                   ),
-                                ),
-                                if (!isCollapsed) ...[
-                                  const SizedBox(height: 8),
-                                  ...stackItems.map((hws) {
-                                    return HabitCard(
-                                      item: hws,
-                                      onToggle: () {
-                                        context.read<HabitsCubit>().toggleHabitForDate(hws.habit.id, todayStr);
-                                      },
-                                      onUseShield: () => _showFreezeReasonDialog(context, hws, todayStr),
-                                      onLogJournal: () => _showMicroJournalDialog(context, hws, todayStr),
-                                      onFocusHabit: () => _focusHabit(hws.habit),
-                                      onCycleStatus: () => context.read<HabitsCubit>().cycleHabitWorkflowStatus(hws.habit),
-                                      onMoveUpStack: () => context.read<HabitsCubit>().moveHabitToTopOfStack(hws.habit),
-                                      onTap: () {
-                                        Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (ctx) => HabitDetailScreen(
-                                              item: hws,
-                                              onToggleDate: (dStr) {
-                                                context.read<HabitsCubit>().toggleHabitForDate(hws.habit.id, dStr);
-                                              },
-                                              onUpdate: (updated) {
-                                                context.read<HabitsCubit>().saveHabit(updated);
-                                              },
-                                              onDelete: () {
-                                                context.read<HabitsCubit>().deleteHabit(hws.habit.id);
-                                              },
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                    );
-                                  }),
-                                ],
-                              ],
+                                );
+                              },
                             ),
                           );
                         }).toList();
                       }(),
+                    ],
                   ],
                 ),
 
@@ -770,6 +1015,7 @@ class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderState
 
           return const SizedBox();
         },
+      ),
       ),
     );
   }

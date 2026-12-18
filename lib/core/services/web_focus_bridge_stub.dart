@@ -20,4 +20,6 @@ class WebFocusBridge {
   static void triggerPrint() {}
 
   static Map<String, String> readCurrentSearchParams() => const {};
+
+  static void clearCurrentSearchParams() {}
 }

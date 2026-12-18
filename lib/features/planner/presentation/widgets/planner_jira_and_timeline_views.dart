@@ -4,7 +4,7 @@ import '../../../../core/theme/color_palette.dart';
 import '../../../../shared/models/common_enums.dart';
 import '../../../../shared/widgets/attachment_research_section.dart';
 import '../../../../shared/widgets/calm_card.dart';
-import '../../../../shared/widgets/day_part_badge.dart';
+import '../../../../shared/widgets/day_part_kanban_board.dart';
 import '../../../../shared/widgets/priority_chip.dart';
 import '../../../habits/presentation/cubit/habits_state.dart';
 import '../../domain/models/task_item.dart';
@@ -91,20 +91,25 @@ class PlannerScheduleHelper {
 }
 
 /// Jira-style horizontal lane board allowing drag-and-drop movement of tasks between
-/// Anytime, Morning, Afternoon, Evening, and Night buckets.
+/// Anytime, Morning, Afternoon, Evening, and Night buckets plus 1-2-3 in-lane reordering.
 class PlannerDayBoardView extends StatelessWidget {
   final List<TaskItem> tasks;
   final void Function(TaskItem task, DayPart targetPart) onMoveTaskToDayPart;
+  final void Function(TaskItem draggedTask, TaskItem targetTask, {bool insertAfter})?
+      onReorderTaskInLane;
+  final String? selectedTaskId;
+  final void Function(TaskItem task)? onSelectTask;
   final void Function(TaskItem task) onToggleTask;
   final void Function(TaskItem task) onFocusTask;
   final void Function(DayPart part) onAddTaskInDayPart;
-
-  static List<DayPart> get _boardLanes => DayPart.ordered;
 
   const PlannerDayBoardView({
     super.key,
     required this.tasks,
     required this.onMoveTaskToDayPart,
+    this.onReorderTaskInLane,
+    this.selectedTaskId,
+    this.onSelectTask,
     required this.onToggleTask,
     required this.onFocusTask,
     required this.onAddTaskInDayPart,
@@ -115,226 +120,44 @@ class PlannerDayBoardView extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primaryColor = isDark ? CalmColors.darkPrimary : CalmColors.lightPrimary;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Padding(
-          padding: EdgeInsets.only(bottom: 6),
-          child: Text(
-            'JIRA DAY BOARD — DRAG TICKETS ACROSS ANYTIME, MORNING, AFTERNOON, EVENING & NIGHT',
-            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.85, color: Colors.grey),
-          ),
-        ),
-        // Always-visible 5-slot Quick Drop Bar (lets phone users drop onto off-screen lanes effortlessly)
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: _boardLanes.map((part) {
-            final accent = part.accentColor(isDark);
-            final count = tasks.where((t) => t.dayPart == part).length;
-            return DragTarget<TaskItem>(
-              onWillAcceptWithDetails: (details) => details.data.dayPart != part,
-              onAcceptWithDetails: (details) => onMoveTaskToDayPart(details.data, part),
-              builder: (context, candidateData, _) {
-                final hovered = candidateData.isNotEmpty;
-                return AnimatedContainer(
-                  duration: const Duration(milliseconds: 140),
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: hovered
-                        ? accent.withValues(alpha: 0.25)
-                        : accent.withValues(alpha: isDark ? 0.10 : 0.08),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: hovered ? accent : accent.withValues(alpha: 0.35),
-                      width: hovered ? 1.8 : 1.0,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(part.icon, size: 13, color: accent),
-                      const SizedBox(width: 4),
-                      Text(
-                        '${part.displayName} ($count)',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: hovered ? FontWeight.w800 : FontWeight.w600,
-                          color: hovered ? accent : null,
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            );
-          }).toList(),
-        ),
-        const SizedBox(height: 12),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final fitAllDesktop = constraints.maxWidth >= 1040;
-            Widget buildLane(DayPart part, {double? fixedWidth}) {
-              final laneTasks = tasks.where((t) => t.dayPart == part).toList()
-                ..sort(
-                  (a, b) => ItemStackSorter.compare(
-                    aDone: a.isCompleted,
-                    bDone: b.isCompleted,
-                    aTop: a.isTopPriority,
-                    bTop: b.isTopPriority,
-                    aStatus: a.status,
-                    bStatus: b.status,
-                    aPriority: a.priority,
-                    bPriority: b.priority,
-                    aStackOrder: a.stackOrder,
-                    bStackOrder: b.stackOrder,
-                    aCreatedAt: a.createdAt,
-                    bCreatedAt: b.createdAt,
-                  ),
-                );
-              final accent = part.accentColor(isDark);
-              final totalMins = laneTasks.fold<int>(0, (s, t) => s + t.estimatedDurationMinutes);
-
-              return DragTarget<TaskItem>(
-                onWillAcceptWithDetails: (details) => details.data.dayPart != part,
-                onAcceptWithDetails: (details) => onMoveTaskToDayPart(details.data, part),
-                builder: (context, candidateData, rejectedData) {
-                  final isHovered = candidateData.isNotEmpty;
-                  return AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    width: fixedWidth,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: isHovered
-                          ? accent.withValues(alpha: isDark ? 0.22 : 0.14)
-                          : (isDark ? CalmColors.darkSurface : CalmColors.lightSurface),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: isHovered
-                            ? accent
-                            : accent.withValues(alpha: 0.28),
-                        width: isHovered ? 2.0 : 1.0,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(part.icon, size: 16, color: accent),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                part.displayName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: accent.withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                '${laneTasks.length}',
-                                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: accent),
-                              ),
-                            ),
-                            IconButton(
-                              icon: Icon(Icons.add_rounded, size: 17, color: accent),
-                              tooltip: 'Add task to ${part.displayName}',
-                              visualDensity: VisualDensity.compact,
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                              onPressed: () => onAddTaskInDayPart(part),
-                            ),
-                          ],
-                        ),
-                        Text(
-                          '${part.timeRangeLabel} • ${totalMins}m',
-                          style: const TextStyle(fontSize: 10.5, color: Colors.grey),
-                        ),
-                        const Divider(height: 14),
-                        Expanded(
-                          child: laneTasks.isEmpty
-                              ? Center(
-                                  child: Text(
-                                    isHovered ? 'Drop ticket here' : 'Drag ticket here',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      color: isHovered ? accent : Colors.grey,
-                                      fontWeight: isHovered ? FontWeight.w700 : FontWeight.normal,
-                                    ),
-                                  ),
-                                )
-                              : ListView.separated(
-                                  itemCount: laneTasks.length,
-                                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                                  itemBuilder: (_, idx) {
-                                    final task = laneTasks[idx];
-                                    final ticket = _BoardTicketCard(
-                                      task: task,
-                                      accent: accent,
-                                      primaryColor: primaryColor,
-                                      onToggle: () => onToggleTask(task),
-                                      onFocus: () => onFocusTask(task),
-                                      onMoveToPart: (target) => onMoveTaskToDayPart(task, target),
-                                    );
-                                    return LongPressDraggable<TaskItem>(
-                                      data: task,
-                                      feedback: Material(
-                                        elevation: 8,
-                                        borderRadius: BorderRadius.circular(12),
-                                        child: SizedBox(
-                                          width: 224,
-                                          child: ticket,
-                                        ),
-                                      ),
-                                      childWhenDragging: Opacity(
-                                        opacity: 0.35,
-                                        child: ticket,
-                                      ),
-                                      child: ticket,
-                                    );
-                                  },
-                                ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              );
-            }
-
-            if (fitAllDesktop) {
-              return SizedBox(
-                height: 480,
-                child: Row(
-                  children: [
-                    for (int i = 0; i < _boardLanes.length; i++) ...[
-                      Expanded(child: buildLane(_boardLanes[i])),
-                      if (i < _boardLanes.length - 1) const SizedBox(width: 10),
-                    ],
-                  ],
-                ),
-              );
-            }
-
-            return SizedBox(
-              height: 460,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: _boardLanes.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 12),
-                itemBuilder: (_, i) => buildLane(_boardLanes[i], fixedWidth: 248),
-              ),
-            );
-          },
-        ),
-      ],
+    return DayPartKanbanBoard<TaskItem>(
+      headerTitle:
+          'JIRA DAY BOARD — DRAG TICKETS ACROSS OR WITHIN MORNING, AFTERNOON, EVENING, NIGHT & ANYTIME',
+      items: tasks,
+      dayPartOf: (task) => task.dayPart,
+      dragTitleOf: (task) => task.title,
+      idOf: (task) => task.id,
+      selectedItemId: selectedTaskId,
+      onSelectItem: onSelectTask,
+      onReorderInLane: onReorderTaskInLane,
+      comparator: (a, b) => ItemStackSorter.compare(
+        aDone: a.isCompleted,
+        bDone: b.isCompleted,
+        aTop: a.isTopPriority,
+        bTop: b.isTopPriority,
+        aStatus: a.status,
+        bStatus: b.status,
+        aPriority: a.priority,
+        bPriority: b.priority,
+        aStackOrder: a.stackOrder,
+        bStackOrder: b.stackOrder,
+        aCreatedAt: a.createdAt,
+        bCreatedAt: b.createdAt,
+      ),
+      onMoveToDayPart: onMoveTaskToDayPart,
+      onAddInDayPart: onAddTaskInDayPart,
+      laneSubtitleBuilder: (part, laneTasks) {
+        final totalMins = laneTasks.fold<int>(0, (s, t) => s + t.estimatedDurationMinutes);
+        return '${part.timeRangeLabel} • ${totalMins}m';
+      },
+      cardBuilder: (_, task, accent) => _BoardTicketCard(
+        task: task,
+        accent: accent,
+        primaryColor: primaryColor,
+        onToggle: () => onToggleTask(task),
+        onFocus: () => onFocusTask(task),
+        onMoveToPart: (target) => onMoveTaskToDayPart(task, target),
+      ),
     );
   }
 }
@@ -397,58 +220,12 @@ class _BoardTicketCard extends StatelessWidget {
                   ),
                 ),
               ),
-              PopupMenuButton<DayPart>(
-                tooltip: 'Move to Morning / Afternoon / Evening / Night / Anytime',
-                icon: const Icon(Icons.swap_horiz_rounded, size: 15, color: Colors.grey),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-                onSelected: onMoveToPart,
-                itemBuilder: (ctx) => DayPart.ordered
-                    .map(
-                      (p) => PopupMenuItem<DayPart>(
-                        value: p,
-                        child: Row(
-                          children: [
-                            Icon(p.icon, size: 15, color: p.accentColor(isDark)),
-                            const SizedBox(width: 8),
-                            Text(
-                              p.displayName,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: task.dayPart == p ? FontWeight.w800 : FontWeight.w500,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
-                    .toList(),
-              ),
-              Draggable<TaskItem>(
-                data: task,
-                feedback: Material(
-                  elevation: 8,
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    width: 210,
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: isDark ? CalmColors.darkSurface : CalmColors.lightSurface,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: accent, width: 1.5),
-                    ),
-                    child: Text(
-                      task.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                ),
-                child: const Tooltip(
-                  message: 'Drag ticket to another DayPart',
-                  child: Icon(Icons.drag_indicator_rounded, size: 16, color: Colors.grey),
-                ),
+              DayPartTicketControls<TaskItem>(
+                item: task,
+                currentPart: task.dayPart,
+                accent: accent,
+                dragTitle: task.title,
+                onMoveToPart: onMoveToPart,
               ),
             ],
           ),

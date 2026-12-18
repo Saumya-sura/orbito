@@ -120,6 +120,10 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(openOrSaveVaultDocument(fileName, mimeType, bytes, forceDownload))
                 }
+                "consumeSharedCacheFile" -> {
+                    val path = call.argument<String>("path") ?: ""
+                    result.success(consumeSharedInboxBytes(path))
+                }
                 else -> result.notImplemented()
             }
         }
@@ -565,6 +569,26 @@ class MainActivity : FlutterActivity() {
         } catch (t: Throwable) {
             Log.w("OrbitoVault", "FileProvider open failed", t)
             false
+        }
+    }
+
+    private fun consumeSharedInboxBytes(path: String): ByteArray? {
+        if (path.isBlank()) return null
+        return try {
+            val inboxDir = File(cacheDir, "shared_inbox").canonicalFile
+            val target = File(path).canonicalFile
+            // Enforce strict containment inside shared_inbox to block path traversal
+            if (!target.path.startsWith(inboxDir.path + File.separator)) return null
+            if (!target.exists() || !target.isFile || target.length() > 25 * 1024 * 1024L) {
+                target.delete()
+                return null
+            }
+            val bytes = target.readBytes()
+            target.delete()
+            bytes
+        } catch (t: Throwable) {
+            Log.w("OrbitoVault", "consumeSharedInboxBytes failed", t)
+            null
         }
     }
 

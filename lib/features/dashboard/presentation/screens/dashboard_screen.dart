@@ -116,11 +116,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final searchParams = kIsWeb
             ? WebFocusBridge.readCurrentSearchParams()
             : const <String, String>{};
-        final effAction = widget.initialAction ?? searchParams['action'];
-        final effUrl =
-            widget.initialUrl ?? searchParams['url'] ?? searchParams['text'];
-        final effTitle = widget.initialTitle ?? searchParams['title'];
-        _handleInitialAction(effAction, url: effUrl, title: effTitle);
+        final normalizedShare = HomeWidgetService.normalizeSharedCaptureParams(
+          url: widget.initialUrl ?? searchParams['url'],
+          text: searchParams['text'],
+          title: widget.initialTitle ?? searchParams['title'],
+        );
+        final effAction = widget.initialAction ??
+            searchParams['action'] ??
+            ((normalizedShare.url != null || normalizedShare.title != null)
+                ? 'capture'
+                : null);
+        if (kIsWeb && searchParams.isNotEmpty) {
+          WebFocusBridge.clearCurrentSearchParams();
+        }
+        _handleInitialAction(
+          effAction,
+          url: normalizedShare.url,
+          title: normalizedShare.title,
+        );
       }
     });
   }
@@ -153,8 +166,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _handleInitialAction(String? action, {String? url, String? title}) {
-    if (!mounted || (action == null && (url == null || url.trim().isEmpty)))
+    if (!mounted ||
+        (action == null &&
+            (url == null || url.trim().isEmpty) &&
+            (title == null || title.trim().isEmpty))) {
       return;
+    }
     if (action == 'voice_capture') {
       showModalBottomSheet(
         context: context,
@@ -165,7 +182,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           autoStartListening: true,
         ),
       );
-    } else if (action == 'capture' || (url != null && url.trim().isNotEmpty)) {
+    } else if (action == 'capture' ||
+        (url != null && url.trim().isNotEmpty) ||
+        (title != null && title.trim().isNotEmpty)) {
       showModalBottomSheet(
         context: context,
         isScrollControlled: true,
