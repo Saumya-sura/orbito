@@ -121,7 +121,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           text: searchParams['text'],
           title: widget.initialTitle ?? searchParams['title'],
         );
-        final effAction = widget.initialAction ??
+        final effAction =
+            widget.initialAction ??
             searchParams['action'] ??
             ((normalizedShare.url != null || normalizedShare.title != null)
                 ? 'capture'
@@ -166,12 +167,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _handleInitialAction(String? action, {String? url, String? title}) {
-    if (!mounted ||
-        (action == null &&
-            (url == null || url.trim().isEmpty) &&
-            (title == null || title.trim().isEmpty))) {
-      return;
-    }
+      if (!mounted ||
+          (action == null &&
+              (url == null || url.trim().isEmpty) &&
+              (title == null || title.trim().isEmpty))) {
+        return;
+      }
     if (action == 'voice_capture') {
       showModalBottomSheet(
         context: context,
