@@ -125,7 +125,6 @@ class PlannerCubit extends Cubit<PlannerState> {
     final laneItems = loaded.orderedTasks
         .where((t) =>
             t.dayPart == targetPart &&
-            t.isTopPriority == targetTask.isTopPriority &&
             t.isCompleted == targetTask.isCompleted)
         .toList();
 

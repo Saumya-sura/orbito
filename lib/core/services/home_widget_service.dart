@@ -126,7 +126,10 @@ class HomeWidgetService {
       if (match != null) {
         cleanUrl = match.group(0)!.replaceAll(RegExp(r'[,.;)]+$'), '');
         if (cleanTitle == null || cleanTitle.isEmpty) {
-          final rem = rawText.replaceFirst(match.group(0)!, '').trim();
+          final rem = rawText
+              .replaceFirst(match.group(0)!, '')
+              .replaceAll(RegExp(r'\s+'), ' ')
+              .trim();
           if (rem.isNotEmpty) cleanTitle = rem;
         }
       } else if (cleanTitle == null || cleanTitle.isEmpty) {

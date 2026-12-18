@@ -489,11 +489,11 @@ class ItemStackSorter {
     DateTime? bCreatedAt,
   }) {
     if (aDone != bDone) return aDone ? 1 : -1;
-    if (!aDone && aTop != bTop) return aTop ? -1 : 1;
 
     // Explicit manual ordering (`stackOrder != 0`):
     // - Negative (`< 0`, pinned to top) precedes all others.
-    // - Non-zero explicit positions (`1, 2, 3...`) preserve dragged 1-2-3 lane order.
+    // - Non-zero explicit positions (`1, 2, 3...`) preserve dragged 1-2-3 lane order
+    //   even across differing priority tiers (Urgent/High vs Medium/Low).
     final aPinned = aStackOrder < 0;
     final bPinned = bStackOrder < 0;
     if (aPinned != bPinned) return aPinned ? -1 : 1;
@@ -501,6 +501,8 @@ class ItemStackSorter {
       final orderCmp = aStackOrder.compareTo(bStackOrder);
       if (orderCmp != 0) return orderCmp;
     }
+
+    if (!aDone && aTop != bTop) return aTop ? -1 : 1;
 
     final statusCmp = aStatus.activeSortRank.compareTo(bStatus.activeSortRank);
     if (statusCmp != 0) return statusCmp;
