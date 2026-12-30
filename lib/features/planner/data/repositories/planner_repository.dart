@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 import '../../../../core/di/service_locator.dart';
@@ -55,12 +56,13 @@ class PlannerRepository {
         .toList();
   }
 
-  Future<void> saveTask(TaskItem task) async {
-    final map = Map<String, dynamic>.from(task.toMap());
-    map['updated_at'] = DateTime.now().toIso8601String();
-    await _storage.saveTask(task.id, map);
-
-    if (_supabase.isInitialized && _supabase.isAuthenticated && _supabase.currentUser != null) {
+  Future<void> _pushTaskToCloudOrQueue(
+    TaskItem task,
+    Map<String, dynamic> map,
+  ) async {
+    if (_supabase.isInitialized &&
+        _supabase.isAuthenticated &&
+        _supabase.currentUser != null) {
       try {
         final payload = Map<String, dynamic>.from(map);
         payload['user_id'] = _supabase.currentUser!.id;
@@ -69,21 +71,56 @@ class PlannerRepository {
           'tasks',
           payload,
         );
-      } catch (_) {
-        await _storage.addToSyncQueue('task_${task.id}', {
-          'table': 'tasks',
-          'action': 'upsert',
-          'owner_id': _ownerKey,
-          'data': map,
-        });
-      }
+        return;
+      } catch (_) {}
+    }
+    await _storage.addToSyncQueue('task_${task.id}', {
+      'table': 'tasks',
+      'action': 'upsert',
+      'owner_id': _ownerKey,
+      'data': map,
+    });
+  }
+
+  Future<void> saveTask(TaskItem task, {bool waitForCloud = false}) async {
+    final map = Map<String, dynamic>.from(task.toMap());
+    map['updated_at'] = DateTime.now().toIso8601String();
+    await _storage.saveTask(task.id, map);
+
+    if (waitForCloud ||
+        !_supabase.isInitialized ||
+        !_supabase.isAuthenticated ||
+        _supabase.currentUser == null) {
+      await _pushTaskToCloudOrQueue(task, map);
     } else {
-      await _storage.addToSyncQueue('task_${task.id}', {
-        'table': 'tasks',
-        'action': 'upsert',
-        'owner_id': _ownerKey,
-        'data': map,
-      });
+      unawaited(_pushTaskToCloudOrQueue(task, map));
+    }
+    _notifyChanged();
+  }
+
+  /// Persists multiple reordered/updated tasks locally first and notifies once so
+  /// drag-and-drop & auto-schedule remain zero-jank even on slow networks.
+  Future<void> saveTasksBatch(List<TaskItem> tasks) async {
+    if (tasks.isEmpty) return;
+    final nowIso = DateTime.now().toIso8601String();
+    final cloudWrites = <Future<void>>[];
+
+    for (final task in tasks) {
+      final map = Map<String, dynamic>.from(task.toMap());
+      map['updated_at'] = nowIso;
+      await _storage.saveTask(task.id, map);
+
+      if (!_supabase.isInitialized ||
+          !_supabase.isAuthenticated ||
+          _supabase.currentUser == null) {
+        await _pushTaskToCloudOrQueue(task, map);
+      } else {
+        cloudWrites.add(_pushTaskToCloudOrQueue(task, map));
+      }
+    }
+
+    if (cloudWrites.isNotEmpty) {
+      unawaited(Future.wait(cloudWrites));
     }
     _notifyChanged();
   }

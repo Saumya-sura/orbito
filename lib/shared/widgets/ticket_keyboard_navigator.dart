@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import '../../core/theme/color_palette.dart';
 import '../models/common_enums.dart';
@@ -12,6 +13,7 @@ class TicketKeyboardShortcutsScope extends StatefulWidget {
   final bool enabled;
   final bool Function()? isEnabled;
   final void Function(int delta) onStepSelection;
+  final void Function(int delta)? onReorderSelected;
   final VoidCallback onToggleSelected;
   final VoidCallback onMoveSelected;
   final VoidCallback onFocusSelected;
@@ -22,6 +24,7 @@ class TicketKeyboardShortcutsScope extends StatefulWidget {
     this.enabled = true,
     this.isEnabled,
     required this.onStepSelection,
+    this.onReorderSelected,
     required this.onToggleSelected,
     required this.onMoveSelected,
     required this.onFocusSelected,
@@ -105,11 +108,19 @@ class _TicketKeyboardShortcutsScopeState
 
     final key = event.logicalKey;
     if (key == LogicalKeyboardKey.keyJ) {
-      widget.onStepSelection(1);
+      if (hw.isShiftPressed && widget.onReorderSelected != null) {
+        widget.onReorderSelected!(1);
+      } else {
+        widget.onStepSelection(1);
+      }
       return true;
     }
     if (key == LogicalKeyboardKey.keyK) {
-      widget.onStepSelection(-1);
+      if (hw.isShiftPressed && widget.onReorderSelected != null) {
+        widget.onReorderSelected!(-1);
+      } else {
+        widget.onStepSelection(-1);
+      }
       return true;
     }
     if (key == LogicalKeyboardKey.space) {
@@ -131,7 +142,62 @@ class _TicketKeyboardShortcutsScopeState
   Widget build(BuildContext context) => widget.child;
 }
 
-/// Compact desktop hotkey cheat-bar showing `J/K • Space • M • F` and active ticket title.
+/// Keeps a selected ticket card scrolled into view inside its nearest [Scrollable]
+/// only when [isSelected] transitions to `true` and it lies outside the viewport.
+class SelectableTicketScrollAnchor extends StatefulWidget {
+  final bool isSelected;
+  final Widget child;
+
+  const SelectableTicketScrollAnchor({
+    super.key,
+    required this.isSelected,
+    required this.child,
+  });
+
+  @override
+  State<SelectableTicketScrollAnchor> createState() =>
+      _SelectableTicketScrollAnchorState();
+}
+
+class _SelectableTicketScrollAnchorState
+    extends State<SelectableTicketScrollAnchor> {
+  @override
+  void didUpdateWidget(covariant SelectableTicketScrollAnchor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isSelected && !oldWidget.isSelected) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        try {
+          final ro = context.findRenderObject();
+          final scrollable = Scrollable.maybeOf(context);
+          if (ro == null || scrollable == null) return;
+          final viewport = RenderAbstractViewport.of(ro);
+          final topOffset = viewport.getOffsetToReveal(ro, 0.0).offset;
+          final bottomOffset = viewport.getOffsetToReveal(ro, 1.0).offset;
+          final pos = scrollable.position;
+          double? targetOffset;
+          if (pos.pixels < bottomOffset) {
+            targetOffset = bottomOffset;
+          } else if (pos.pixels > topOffset) {
+            targetOffset = topOffset;
+          }
+          if (targetOffset != null) {
+            pos.animateTo(
+              targetOffset.clamp(pos.minScrollExtent, pos.maxScrollExtent),
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOut,
+            );
+          }
+        } catch (_) {}
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// Compact desktop hotkey cheat-bar showing `J/K • Shift+J/K • Space • M • F` and active ticket title.
 class TicketKeyboardHintBar extends StatelessWidget {
   final String? selectedTitle;
   final Color primaryColor;
@@ -159,7 +225,7 @@ class TicketKeyboardHintBar extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           const Text(
-            'J / K Select  •  Space Done  •  M Move Bucket  •  F Focus',
+            'J / K Select  •  Shift+J/K Order  •  Space Done  •  M Move  •  F Focus',
             style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Colors.grey),
           ),
           if (selectedTitle != null && selectedTitle!.trim().isNotEmpty)

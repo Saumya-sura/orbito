@@ -540,4 +540,20 @@ class ItemStackSorter {
     list.insert(insertIdx, dragged);
     return list;
   }
+
+  /// Finds the adjacent item inside [laneItems] for keyboard step-reordering
+  /// (`delta < 0` moves up, `delta > 0` moves down), returning `null` at bounds.
+  static ({T target, bool insertAfter})? stepOrderTarget<T>({
+    required List<T> laneItems,
+    required T current,
+    required String Function(T item) idOf,
+    required int delta,
+  }) {
+    if (delta == 0 || laneItems.length < 2) return null;
+    final idx = laneItems.indexWhere((item) => idOf(item) == idOf(current));
+    if (idx < 0) return null;
+    final nextIdx = (idx + delta).clamp(0, laneItems.length - 1);
+    if (nextIdx == idx) return null;
+    return (target: laneItems[nextIdx], insertAfter: delta > 0);
+  }
 }

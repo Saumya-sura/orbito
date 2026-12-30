@@ -14,7 +14,9 @@ class PlannerCubit extends Cubit<PlannerState> {
   PlannerCubit(this._repository) : super(PlannerInitial());
 
   void loadDate(DateTime date) {
-    emit(PlannerLoading());
+    if (state is! PlannerLoaded) {
+      emit(PlannerLoading());
+    }
     try {
       final dateStr = DateFormat('yyyy-MM-dd').format(date);
       final tasks = _repository.getTasksForDate(dateStr);
@@ -136,14 +138,55 @@ class PlannerCubit extends Cubit<PlannerState> {
       insertAfter: insertAfter,
     );
 
+    final updates = <TaskItem>[];
     for (int i = 0; i < reordered.length; i++) {
       final item = reordered[i];
       final desiredOrder = i + 1;
       if (item.id == moved.id || item.stackOrder != desiredOrder) {
-        await _repository.saveTask(item.copyWith(stackOrder: desiredOrder));
+        updates.add(item.copyWith(stackOrder: desiredOrder));
       }
     }
-    loadDate(loaded.selectedDate);
+    if (updates.isNotEmpty) {
+      final byId = {for (final u in updates) u.id: u};
+      final nextTasks = [
+        for (final t in loaded.tasksForDate) byId[t.id] ?? t,
+      ];
+      emit(PlannerLoaded(
+        selectedDate: loaded.selectedDate,
+        tasksForDate: nextTasks,
+        unfinishedYesterdayTasks: loaded.unfinishedYesterdayTasks,
+        morningStartup: loaded.morningStartup,
+        eveningShutdown: loaded.eveningShutdown,
+      ));
+      await _repository.saveTasksBatch(updates);
+    }
+    if (!isClosed) {
+      loadDate(loaded.selectedDate);
+    }
+  }
+
+  /// Shifts [task] up (`delta = -1`) or down (`delta = +1`) one 1-2-3 slot in its lane.
+  Future<void> stepTaskOrderInLane(
+    TaskItem task,
+    int delta, {
+    bool separateTopPriority = false,
+  }) async {
+    if (state is! PlannerLoaded) return;
+    final loaded = state as PlannerLoaded;
+    final laneItems = loaded.orderedTasks
+        .where((t) =>
+            t.dayPart == task.dayPart &&
+            t.isCompleted == task.isCompleted &&
+            (!separateTopPriority || t.isTopPriority == task.isTopPriority))
+        .toList();
+    final move = ItemStackSorter.stepOrderTarget<TaskItem>(
+      laneItems: laneItems,
+      current: task,
+      idOf: (t) => t.id,
+      delta: delta,
+    );
+    if (move == null) return;
+    await reorderTaskInLane(task, move.target, insertAfter: move.insertAfter);
   }
 
   Future<void> deleteTask(String taskId) async {

@@ -108,10 +108,11 @@ class _HabitFormDialogState extends State<HabitFormDialog> {
     final primaryColor = isDark ? CalmColors.darkPrimary : CalmColors.lightPrimary;
 
     return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
       title: Text(widget.habit == null ? 'Create Habit' : 'Edit Habit'),
       content: SingleChildScrollView(
-        child: SizedBox(
-          width: 420,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,

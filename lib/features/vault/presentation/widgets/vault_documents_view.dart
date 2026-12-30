@@ -32,7 +32,7 @@ class _VaultDocumentsViewState extends State<VaultDocumentsView> {
     if (sl.isRegistered<SyncManager>()) {
       sl<SyncManager>().dataRevision.addListener(_onRevision);
     }
-    HomeWidgetService.pendingSharedVaultFileNotifier.addListener(_onIncomingShare);
+    HomeWidgetService.pendingSharedVaultBatchNotifier.addListener(_onIncomingShare);
     WidgetsBinding.instance.addPostFrameCallback((_) => _consumePendingSharedFile());
   }
 
@@ -48,7 +48,7 @@ class _VaultDocumentsViewState extends State<VaultDocumentsView> {
 
   @override
   void dispose() {
-    HomeWidgetService.pendingSharedVaultFileNotifier.removeListener(_onIncomingShare);
+    HomeWidgetService.pendingSharedVaultBatchNotifier.removeListener(_onIncomingShare);
     if (sl.isRegistered<SyncManager>()) {
       sl<SyncManager>().dataRevision.removeListener(_onRevision);
     }
@@ -57,28 +57,51 @@ class _VaultDocumentsViewState extends State<VaultDocumentsView> {
   }
 
   Future<void> _consumePendingSharedFile() async {
-    final pending = HomeWidgetService.pendingSharedVaultFileNotifier.value;
+    final pending = HomeWidgetService.pendingSharedVaultBatchNotifier.value;
     if (pending == null || pending.seq == _lastSharedSeq || !mounted) return;
     _lastSharedSeq = pending.seq;
-    HomeWidgetService.pendingSharedVaultFileNotifier.value = null;
+    HomeWidgetService.pendingSharedVaultBatchNotifier.value = null;
 
-    if (pending.tooLarge) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Shared file exceeds the 25 MB Vault limit.'),
-          behavior: SnackBarBehavior.floating,
-        ),
+    final pickedFiles = <PickedVaultFile>[];
+    for (final entry in pending.files) {
+      final picked = await consumeSharedPlatformFile(
+        path: entry.path,
+        fileName: entry.fileName,
+        mimeType: entry.mimeType,
+      );
+      if (picked != null) pickedFiles.add(picked);
+    }
+    if (!mounted) return;
+
+    if (pickedFiles.isEmpty) {
+      if (pending.skippedTooLarge > 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              pending.skippedTooLarge == 1
+                  ? 'Shared file exceeds the 25 MB Vault limit.'
+                  : '${pending.skippedTooLarge} shared files exceed the 25 MB Vault limit.',
+            ),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (pickedFiles.length == 1) {
+      await _promptAndSavePickedFile(
+        pickedFiles.first,
+        initialTitle: pending.title,
+        skippedTooLarge: pending.skippedTooLarge,
       );
       return;
     }
 
-    final picked = await consumeSharedPlatformFile(
-      path: pending.path,
-      fileName: pending.fileName,
-      mimeType: pending.mimeType,
+    await _promptAndSavePickedBatch(
+      pickedFiles,
+      skippedTooLarge: pending.skippedTooLarge,
     );
-    if (!mounted || picked == null) return;
-    await _promptAndSavePickedFile(picked, initialTitle: pending.title);
   }
 
   VaultRepository? get _repo =>
@@ -104,6 +127,7 @@ class _VaultDocumentsViewState extends State<VaultDocumentsView> {
   Future<void> _promptAndSavePickedFile(
     PickedVaultFile picked, {
     String? initialTitle,
+    int skippedTooLarge = 0,
   }) async {
     final repo = _repo;
     if (repo == null) return;
@@ -222,9 +246,142 @@ class _VaultDocumentsViewState extends State<VaultDocumentsView> {
       );
 
       if (mounted) {
+        final baseMsg =
+            result.cloudStatusNote ?? 'Saved "${result.doc.title}".';
+        final suffix = skippedTooLarge > 0
+            ? ' ($skippedTooLarge file(s) > 25 MB skipped)'
+            : '';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(result.cloudStatusNote ?? 'Saved "${result.doc.title}".'),
+            content: Text('$baseMsg$suffix'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busyUpload = false);
+    }
+  }
+
+  Future<void> _promptAndSavePickedBatch(
+    List<PickedVaultFile> pickedFiles, {
+    int skippedTooLarge = 0,
+  }) async {
+    final repo = _repo;
+    if (repo == null || pickedFiles.isEmpty) return;
+    if (mounted) setState(() => _busyUpload = true);
+    try {
+      final totalBytes = pickedFiles.fold<int>(0, (sum, f) => sum + f.bytes.length);
+      var chosenCategory = pickedFiles.any((f) =>
+              f.fileName.toLowerCase().contains('resume') ||
+              f.fileName.toLowerCase().contains('cv'))
+          ? 'Resume / CV'
+          : 'General';
+      var isPinned = chosenCategory == 'Resume / CV';
+      final notesCtrl = TextEditingController();
+
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlg) => AlertDialog(
+            title: Text(
+              'Save ${pickedFiles.length} Files to Vault',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${pickedFiles.length} files • ${_formatBytes(totalBytes)}'
+                    '${skippedTooLarge > 0 ? ' ($skippedTooLarge >25 MB skipped)' : ''}',
+                    style: const TextStyle(fontSize: 11.5, color: Colors.grey),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final f in pickedFiles.take(4))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Text(
+                        '• ${f.fileName}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  if (pickedFiles.length > 4)
+                    Text(
+                      '+ ${pickedFiles.length - 4} more files',
+                      style: const TextStyle(fontSize: 11, color: Colors.grey),
+                    ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: chosenCategory,
+                    decoration: const InputDecoration(labelText: 'Category'),
+                    items: VaultDocument.categories
+                        .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setDlg(() => chosenCategory = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: notesCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Optional Batch Note',
+                      hintText: 'Applied to all uploaded files',
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: isPinned,
+                    title: const Text('Pin uploaded files to top', style: TextStyle(fontSize: 13)),
+                    onChanged: (v) => setDlg(() => isPinned = v),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton.icon(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                icon: const Icon(Icons.cloud_upload_outlined, size: 16),
+                label: Text('Save All (${pickedFiles.length})'),
+              ),
+            ],
+          ),
+        ),
+      );
+
+      final notesText = notesCtrl.text.trim();
+      notesCtrl.dispose();
+      if (confirmed != true || !mounted) return;
+
+      for (final f in pickedFiles) {
+        await repo.saveNewDocument(
+          title: _stripExtension(f.fileName),
+          fileName: f.fileName,
+          mimeType: f.mimeType,
+          bytes: f.bytes,
+          category: chosenCategory,
+          isPinned: isPinned,
+          notes: notesText,
+        );
+      }
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Saved ${pickedFiles.length} files to your Cross-Device Vault'
+              '${skippedTooLarge > 0 ? ' ($skippedTooLarge >25 MB skipped)' : ''}.',
+            ),
             behavior: SnackBarBehavior.floating,
           ),
         );

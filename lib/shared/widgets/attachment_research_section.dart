@@ -359,32 +359,43 @@ class _AttachmentResearchEditorState extends State<AttachmentResearchEditor> {
           style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 6),
-        Row(
-          children: [
-            Expanded(
-              flex: 5,
-              child: TextField(
-                controller: _labelCtrl,
-                decoration: const InputDecoration(
-                  hintText: 'Title (e.g. Figma Spec)',
-                  isDense: true,
-                  border: OutlineInputBorder(),
-                ),
+        Builder(
+          builder: (context) {
+            final isNarrow = MediaQuery.sizeOf(context).width < 520;
+            final titleField = TextField(
+              controller: _labelCtrl,
+              decoration: const InputDecoration(
+                hintText: 'Title (e.g. Figma Spec)',
+                isDense: true,
+                border: OutlineInputBorder(),
               ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              flex: 5,
-              child: TextField(
-                controller: _urlCtrl,
-                decoration: const InputDecoration(
-                  hintText: 'URL / Path / Note',
-                  isDense: true,
-                  border: OutlineInputBorder(),
-                ),
+            );
+            final urlField = TextField(
+              controller: _urlCtrl,
+              decoration: const InputDecoration(
+                hintText: 'URL / Path / Note',
+                isDense: true,
+                border: OutlineInputBorder(),
               ),
-            ),
-          ],
+            );
+            if (isNarrow) {
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  titleField,
+                  const SizedBox(height: 6),
+                  urlField,
+                ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(flex: 5, child: titleField),
+                const SizedBox(width: 6),
+                Expanded(flex: 5, child: urlField),
+              ],
+            );
+          },
         ),
         const SizedBox(height: 6),
         SizedBox(

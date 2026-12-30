@@ -1752,15 +1752,34 @@ class PlannerStatusBoardView extends StatelessWidget {
                                         ],
                                       ),
                                     );
-                                    return LongPressDraggable<TaskItem>(
-                                      data: task,
-                                      feedback: Material(
-                                        elevation: 8,
-                                        borderRadius: BorderRadius.circular(12),
-                                        child: SizedBox(width: 220, child: ticket),
+                                    return RepaintBoundary(
+                                      child: LongPressDraggable<TaskItem>(
+                                        delay: const Duration(milliseconds: 160),
+                                        data: task,
+                                        feedback: IgnorePointer(
+                                          child: Material(
+                                            elevation: 8,
+                                            borderRadius: BorderRadius.circular(12),
+                                            child: Container(
+                                              width: 214,
+                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                              decoration: BoxDecoration(
+                                                color: isDark ? CalmColors.darkSurface : CalmColors.lightSurface,
+                                                borderRadius: BorderRadius.circular(12),
+                                                border: Border.all(color: accent, width: 1.6),
+                                              ),
+                                              child: Text(
+                                                task.title,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        childWhenDragging: Opacity(opacity: 0.35, child: ticket),
+                                        child: ticket,
                                       ),
-                                      childWhenDragging: Opacity(opacity: 0.35, child: ticket),
-                                      child: ticket,
                                     );
                                   },
                                 ),

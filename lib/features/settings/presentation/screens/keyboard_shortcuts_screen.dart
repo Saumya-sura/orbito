@@ -142,7 +142,13 @@ class KeyboardShortcutsScreen extends StatelessWidget {
           _ShortcutItem(
             keys: const ['J', 'K'],
             title: 'Select Next / Previous Ticket',
-            description: 'Move highlight down (J) or up (K) across Planner tasks and Habit stacks (ignored while typing).',
+            description: 'Move highlight down (J) or up (K) and auto-scroll across Planner tasks and Habit stacks.',
+            onTry: () => context.go('/planner'),
+          ),
+          _ShortcutItem(
+            keys: const ['Shift', 'J / K'],
+            title: 'Reorder Ticket 1-2-3 Within Current Lane',
+            description: 'Shift the selected task or habit down (Shift+J) or up (Shift+K) in stack_order without dragging.',
             onTry: () => context.go('/planner'),
           ),
           _ShortcutItem(

@@ -113,6 +113,13 @@ class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderState
     }
   }
 
+  void _reorderSelectedHabit(int delta) {
+    final selected = _resolveSelectedHabit();
+    if (selected != null) {
+      context.read<HabitsCubit>().stepHabitOrderInLane(selected.habit, delta);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -309,6 +316,7 @@ class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderState
     return TicketKeyboardShortcutsScope(
       isEnabled: () => _tabController.index == 0,
       onStepSelection: _stepHabitSelection,
+      onReorderSelected: _reorderSelectedHabit,
       onToggleSelected: _toggleSelectedHabit,
       onMoveSelected: _moveSelectedHabit,
       onFocusSelected: _focusSelectedHabit,
@@ -765,16 +773,18 @@ class _HabitsViewState extends State<_HabitsView> with SingleTickerProviderState
                               },
                               builder: (context, candidateData, _) {
                                 final isHovered = candidateData.isNotEmpty;
-                                return AnimatedContainer(
-                                  duration: const Duration(milliseconds: 140),
-                                  padding: isHovered ? const EdgeInsets.all(6) : EdgeInsets.zero,
-                                  decoration: isHovered
-                                      ? BoxDecoration(
-                                          color: accent.withValues(alpha: isDark ? 0.14 : 0.08),
-                                          borderRadius: BorderRadius.circular(14),
-                                          border: Border.all(color: accent, width: 1.8),
-                                        )
-                                      : null,
+                                return Container(
+                                  padding: const EdgeInsets.all(3),
+                                  decoration: BoxDecoration(
+                                    color: isHovered
+                                        ? accent.withValues(alpha: isDark ? 0.14 : 0.08)
+                                        : null,
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: isHovered ? accent : Colors.transparent,
+                                      width: 1.5,
+                                    ),
+                                  ),
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [

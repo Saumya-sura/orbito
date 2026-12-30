@@ -7,34 +7,61 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 
 /**
- * Android `Share -> Orbito` (`ACTION_SEND`) trampoline receiver.
+ * Android `Share -> Orbito` (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`) trampoline receiver.
  * - URLs & text from Chrome, WhatsApp, or Docs -> opens pre-filled Quick Capture.
- * - PDFs, Docs, Images & files (`EXTRA_STREAM`) -> stages safely in cache/shared_inbox
- *   and opens Orbito's Document & PDF Vault save dialog.
+ * - Single or batch PDFs, Docs, Images & files (`EXTRA_STREAM`) -> stages safely in
+ *   `cache/shared_inbox` and opens Orbito's Document & PDF Vault intake dialog.
  */
 class OrbitoShareReceiverActivity : Activity() {
     companion object {
         private const val MAX_VAULT_BYTES = 25 * 1024 * 1024
+        private const val MAX_BATCH_FILES = 10
     }
 
     @Suppress("DEPRECATION")
-    private fun extractStreamUri(intent: Intent?): Uri? {
-        if (intent == null) return null
-        val fromExtra = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-            intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+    private fun extractStreamUris(intent: Intent?): List<Uri> {
+        if (intent == null) return emptyList()
+        val action = intent.action
+        val out = LinkedHashSet<Uri>()
+
+        if (action == Intent.ACTION_SEND_MULTIPLE) {
+            val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+            if (list != null) {
+                for (u in list) {
+                    out.add(u)
+                    if (out.size >= MAX_BATCH_FILES) break
+                }
+            }
+        } else if (action == Intent.ACTION_SEND) {
+            val single = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+            if (single != null) out.add(single)
         }
-        if (fromExtra != null) return fromExtra
-        val clip = intent.clipData ?: return null
-        if (clip.itemCount > 0) {
-            return clip.getItemAt(0)?.uri
+
+        if (out.isEmpty()) {
+            val clip = intent.clipData
+            if (clip != null) {
+                for (i in 0 until clip.itemCount) {
+                    val u = clip.getItemAt(i)?.uri
+                    if (u != null) out.add(u)
+                    if (out.size >= MAX_BATCH_FILES) break
+                }
+            }
         }
-        return null
+        return out.toList()
     }
 
     private fun resolveFileName(uri: Uri): String {
@@ -58,71 +85,113 @@ class OrbitoShareReceiverActivity : Activity() {
         return name
     }
 
+    private data class StagedShareFile(
+        val path: String,
+        val name: String,
+        val mime: String,
+    )
+
+    private fun stageStreamUri(uri: Uri, fallbackMime: String?): Pair<StagedShareFile?, Boolean> {
+        val displayName = resolveFileName(uri)
+        val mimeType = contentResolver.getType(uri)
+            ?: fallbackMime
+            ?: "application/octet-stream"
+        try {
+            val buffer = ByteArrayOutputStream()
+            var totalBytes = 0
+            var tooLarge = false
+            contentResolver.openInputStream(uri)?.use { input ->
+                val chunk = ByteArray(16 * 1024)
+                while (true) {
+                    val n = input.read(chunk)
+                    if (n <= 0) break
+                    totalBytes += n
+                    if (totalBytes > MAX_VAULT_BYTES) {
+                        tooLarge = true
+                        break
+                    }
+                    buffer.write(chunk, 0, n)
+                }
+            }
+            if (tooLarge) return Pair(null, true)
+            if (totalBytes <= 0) return Pair(null, false)
+
+            val inboxDir = File(cacheDir, "shared_inbox").apply { mkdirs() }
+            val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val staged = File(inboxDir, "${System.nanoTime()}_$safeName")
+            staged.writeBytes(buffer.toByteArray())
+            return Pair(StagedShareFile(staged.absolutePath, displayName, mimeType), false)
+        } catch (t: Throwable) {
+            Log.w("OrbitoShare", "Failed staging shared stream URI", t)
+            return Pair(null, false)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val action = intent?.action
         val sharedText = intent?.getStringExtra(Intent.EXTRA_TEXT)?.trim() ?: ""
         val sharedSubject = intent?.getStringExtra(Intent.EXTRA_SUBJECT)?.trim() ?: ""
-        val streamUri = if (action == Intent.ACTION_SEND) extractStreamUri(intent) else null
+        val streamUris = if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE) {
+            extractStreamUris(intent)
+        } else {
+            emptyList()
+        }
 
-        val targetUri: Uri = if (streamUri != null) {
-            val displayName = resolveFileName(streamUri)
-            val mimeType = contentResolver.getType(streamUri)
-                ?: intent?.type
-                ?: "application/octet-stream"
+        val targetUri: Uri = if (streamUris.isNotEmpty()) {
+            val stagedFiles = mutableListOf<StagedShareFile>()
+            var skippedTooLarge = 0
+            for (uri in streamUris) {
+                val (staged, tooLarge) = stageStreamUri(uri, intent?.type)
+                if (tooLarge) {
+                    skippedTooLarge++
+                } else if (staged != null) {
+                    stagedFiles.add(staged)
+                }
+            }
+
             val builder = Uri.Builder()
                 .scheme("orbito")
                 .authority("vault")
-                .appendQueryParameter("sharedName", displayName)
-                .appendQueryParameter("sharedMime", mimeType)
             if (sharedSubject.isNotEmpty() || sharedText.isNotEmpty()) {
-                builder.appendQueryParameter(
-                    "title",
-                    sharedSubject.ifEmpty { sharedText }
-                )
+                builder.appendQueryParameter("title", sharedSubject.ifEmpty { sharedText })
             }
-
-            try {
-                val buffer = ByteArrayOutputStream()
-                var totalBytes = 0
-                var tooLarge = false
-                contentResolver.openInputStream(streamUri)?.use { input ->
-                    val chunk = ByteArray(16 * 1024)
-                    while (true) {
-                        val n = input.read(chunk)
-                        if (n <= 0) break
-                        totalBytes += n
-                        if (totalBytes > MAX_VAULT_BYTES) {
-                            tooLarge = true
-                            break
-                        }
-                        buffer.write(chunk, 0, n)
-                    }
-                }
-                if (tooLarge) {
+            if (skippedTooLarge > 0) {
+                builder.appendQueryParameter("skippedTooLarge", skippedTooLarge.toString())
+                if (stagedFiles.isEmpty()) {
                     builder.appendQueryParameter("tooLarge", "true")
-                } else if (totalBytes > 0) {
-                    val inboxDir = File(cacheDir, "shared_inbox").apply { mkdirs() }
-                    val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-                    val staged = File(inboxDir, "${System.currentTimeMillis()}_$safeName")
-                    staged.writeBytes(buffer.toByteArray())
-                    builder.appendQueryParameter("sharedPath", staged.absolutePath)
                 }
-            } catch (t: Throwable) {
-                Log.w("OrbitoShare", "Failed staging shared stream URI", t)
+            }
+            if (stagedFiles.size == 1) {
+                val only = stagedFiles.first()
+                builder.appendQueryParameter("sharedPath", only.path)
+                builder.appendQueryParameter("sharedName", only.name)
+                builder.appendQueryParameter("sharedMime", only.mime)
+            } else if (stagedFiles.size > 1) {
+                val arr = JSONArray()
+                for (item in stagedFiles) {
+                    arr.put(
+                        JSONObject().apply {
+                            put("path", item.path)
+                            put("name", item.name)
+                            put("mime", item.mime)
+                        }
+                    )
+                }
+                builder.appendQueryParameter("sharedBatch", arr.toString())
             }
             builder.build()
         } else {
             var extractedUrl = ""
             var titleText = sharedSubject
 
-            if (action == Intent.ACTION_SEND && sharedText.isNotEmpty()) {
+            if ((action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE) && sharedText.isNotEmpty()) {
                 val urlMatch = Regex("https?://\\S+").find(sharedText)
                 if (urlMatch != null) {
                     extractedUrl = urlMatch.value.trimEnd(',', '.', ';', ')')
                     if (titleText.isEmpty()) {
-                        titleText = sharedText.replace(urlMatch.value, "").trim()
+                        titleText = sharedText.replace(urlMatch.value, "").replace(Regex("\\s+"), " ").trim()
                     }
                 } else if (titleText.isEmpty()) {
                     titleText = sharedText

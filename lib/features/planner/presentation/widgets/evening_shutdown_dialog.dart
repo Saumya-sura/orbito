@@ -124,20 +124,25 @@ class _EveningShutdownDialogState extends State<EveningShutdownDialog> {
                             children: [
                               Icon(Icons.center_focus_strong, color: darkSurface.primary, size: 15),
                               const SizedBox(width: 6),
-                              Text(
-                                'END-OF-DAY FOCUS LEDGER (DAY • WEEK • MONTH)',
-                                style: TextStyle(
-                                  color: darkSurface.primary,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  letterSpacing: 1.0,
+                              Expanded(
+                                child: Text(
+                                  'END-OF-DAY FOCUS LEDGER (DAY • WEEK • MONTH)',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: darkSurface.primary,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: 1.0,
+                                  ),
                                 ),
                               ),
                             ],
                           ),
                           const SizedBox(height: 10),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          Wrap(
+                            spacing: 14,
+                            runSpacing: 6,
                             children: [
                               Text(
                                 'Today: ${focusStats.today.formattedDuration} (${focusStats.today.sessionCount})',

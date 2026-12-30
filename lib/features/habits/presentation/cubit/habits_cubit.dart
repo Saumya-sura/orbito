@@ -14,7 +14,9 @@ class HabitsCubit extends Cubit<HabitsState> {
   HabitsCubit(this._repository) : super(HabitsInitial());
 
   void loadHabits() {
-    emit(HabitsLoading());
+    if (state is! HabitsLoaded) {
+      emit(HabitsLoading());
+    }
     try {
       final now = DateTime.now();
       final todayStr = DateFormat('yyyy-MM-dd').format(now);
@@ -137,14 +139,63 @@ class HabitsCubit extends Cubit<HabitsState> {
       insertAfter: insertAfter,
     );
 
+    final updates = <Habit>[];
     for (int i = 0; i < reordered.length; i++) {
       final item = reordered[i];
       final desiredOrder = i + 1;
       if (item.id == updatedDragged.id || item.stackOrder != desiredOrder) {
-        await _repository.saveHabit(item.copyWith(stackOrder: desiredOrder));
+        updates.add(item.copyWith(stackOrder: desiredOrder));
       }
     }
-    loadHabits();
+    if (updates.isNotEmpty) {
+      final byId = {for (final u in updates) u.id: u};
+      final nextStats = [
+        for (final s in loaded.habitsWithStats)
+          byId.containsKey(s.habit.id)
+              ? HabitWithStats(
+                  habit: byId[s.habit.id]!,
+                  isCompletedToday: s.isCompletedToday,
+                  isFrozenToday: s.isFrozenToday,
+                  shieldsRemaining: s.shieldsRemaining,
+                  todayJournalNote: s.todayJournalNote,
+                  currentStreak: s.currentStreak,
+                  longestStreak: s.longestStreak,
+                  completionRate: s.completionRate,
+                  completions: s.completions,
+                )
+              : s,
+      ];
+      emit(HabitsLoaded(
+        habitsWithStats: nextStats,
+        selectedCategory: loaded.selectedCategory,
+      ));
+      await _repository.saveHabitsBatch(updates);
+    }
+    if (!isClosed) {
+      loadHabits();
+    }
+  }
+
+  /// Shifts [habit] up (`delta = -1`) or down (`delta = +1`) one 1-2-3 slot in its DayPart lane.
+  Future<void> stepHabitOrderInLane(Habit habit, int delta) async {
+    if (state is! HabitsLoaded) return;
+    final loaded = state as HabitsLoaded;
+    final targetStats =
+        loaded.filteredHabits.where((h) => h.habit.id == habit.id).firstOrNull;
+    final isDone = targetStats?.isCompletedToday ?? false;
+    final laneHabits = [
+      for (final h in loaded.filteredHabits)
+        if (h.habit.dayPart == habit.dayPart && h.isCompletedToday == isDone)
+          h.habit,
+    ];
+    final move = ItemStackSorter.stepOrderTarget<Habit>(
+      laneItems: laneHabits,
+      current: habit,
+      idOf: (h) => h.id,
+      delta: delta,
+    );
+    if (move == null) return;
+    await reorderHabitInLane(habit, move.target, insertAfter: move.insertAfter);
   }
 
   Future<void> deleteHabit(String habitId) async {

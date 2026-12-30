@@ -45,6 +45,8 @@ class AndroidWidgetCatalogItem {
   });
 }
 
+typedef SharedVaultFileRef = ({String path, String fileName, String mimeType});
+
 class HomeWidgetService {
   static const String habitWidgetProvider = 'OrbitoHabitWidgetProvider';
   static const String tasksWidgetProvider = 'OrbitoTasksWidgetProvider';
@@ -84,13 +86,11 @@ class HomeWidgetService {
 
   static final ValueNotifier<
       ({
-        String path,
-        String fileName,
-        String mimeType,
+        List<SharedVaultFileRef> files,
         String? title,
-        bool tooLarge,
+        int skippedTooLarge,
         int seq,
-      })?> pendingSharedVaultFileNotifier = ValueNotifier(null);
+      })?> pendingSharedVaultBatchNotifier = ValueNotifier(null);
   static int _sharedVaultSeq = 0;
 
   static void triggerSharedVaultFile({
@@ -100,13 +100,78 @@ class HomeWidgetService {
     String? title,
     bool tooLarge = false,
   }) {
-    pendingSharedVaultFileNotifier.value = (
-      path: path,
-      fileName: fileName,
-      mimeType: mimeType,
+    triggerSharedVaultBatch(
+      files: path.isEmpty
+          ? const []
+          : [(path: path, fileName: fileName, mimeType: mimeType)],
       title: title,
-      tooLarge: tooLarge,
+      skippedTooLarge: tooLarge ? 1 : 0,
+    );
+  }
+
+  static void triggerSharedVaultBatch({
+    required List<SharedVaultFileRef> files,
+    String? title,
+    int skippedTooLarge = 0,
+  }) {
+    if (files.isEmpty && skippedTooLarge <= 0) return;
+    pendingSharedVaultBatchNotifier.value = (
+      files: files,
+      title: title,
+      skippedTooLarge: skippedTooLarge,
       seq: ++_sharedVaultSeq,
+    );
+  }
+
+  /// Parses `orbito://vault` or `/notes?tab=vault&...` URIs for single or batch OS shares.
+  static ({List<SharedVaultFileRef> files, String? title, int skippedTooLarge})
+  parseSharedVaultUri(Uri uri) {
+    final qp = uri.queryParameters;
+    final files = <SharedVaultFileRef>[];
+
+    final rawBatch = qp['sharedBatch'];
+    if (rawBatch != null && rawBatch.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawBatch);
+        if (decoded is List) {
+          for (final entry in decoded) {
+            if (entry is Map) {
+              final path = entry['path']?.toString() ?? '';
+              if (path.isNotEmpty) {
+                files.add((
+                  path: path,
+                  fileName: entry['name']?.toString() ?? 'shared_document',
+                  mimeType:
+                      entry['mime']?.toString() ?? 'application/octet-stream',
+                ));
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (files.isEmpty) {
+      final singlePath = qp['sharedPath'] ?? '';
+      if (singlePath.isNotEmpty) {
+        files.add((
+          path: singlePath,
+          fileName: qp['sharedName'] ?? 'shared_document',
+          mimeType: qp['sharedMime'] ?? 'application/octet-stream',
+        ));
+      }
+    }
+
+    final parsedSkipped = int.tryParse(qp['skippedTooLarge'] ?? '') ?? 0;
+    final tooLargeFlag = qp['tooLarge'] == 'true';
+    final skippedTooLarge = parsedSkipped > 0
+        ? parsedSkipped
+        : (tooLargeFlag ? 1 : 0);
+    final rawTitle = qp['title']?.trim();
+    return (
+      files: files,
+      title: (rawTitle == null || rawTitle.isEmpty) ? null : rawTitle,
+      skippedTooLarge: skippedTooLarge,
     );
   }
 
@@ -1431,7 +1496,9 @@ class HomeWidgetService {
           'yyyy-MM-dd',
         ).format(DateTime.now().subtract(Duration(days: i)));
         final dayCompletions = storage.getCompletionsForDate(d);
-        last7.add(dayCompletions.isNotEmpty);
+        last7.add(
+          dayCompletions.any((c) => HabitCompletion.fromMap(c).isCompleted),
+        );
       }
       await updateConsistencyWidget(
         unbrokenStreakDays: bestHabitStreak,

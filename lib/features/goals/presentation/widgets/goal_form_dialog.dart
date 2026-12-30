@@ -183,7 +183,7 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
     final primaryColor = isDark ? CalmColors.darkPrimary : CalmColors.lightPrimary;
 
     return AlertDialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
       title: Text(widget.goal == null ? 'New Goal' : 'Edit Goal'),
       content: SingleChildScrollView(
         child: ConstrainedBox(
@@ -343,8 +343,8 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
               const SizedBox(height: 6),
               Row(
                 children: [
-                  SizedBox(
-                    width: 82,
+                  Expanded(
+                    flex: 2,
                     child: TextField(
                       controller: _currentValueController,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -357,8 +357,8 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  SizedBox(
-                    width: 86,
+                  Expanded(
+                    flex: 2,
                     child: TextField(
                       controller: _targetValueController,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -372,6 +372,7 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
+                    flex: 3,
                     child: TextField(
                       controller: _targetUnitController,
                       decoration: const InputDecoration(
@@ -412,7 +413,7 @@ class _GoalFormDialogState extends State<GoalFormDialog> {
               const SizedBox(height: 8),
               if (_milestones.isNotEmpty)
                 SizedBox(
-                  width: 280,
+                  width: double.infinity,
                   height: (_milestones.length * 42.0).clamp(44.0, 170.0),
                   child: ReorderableListView.builder(
                     buildDefaultDragHandles: false,

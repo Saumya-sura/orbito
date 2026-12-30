@@ -7,6 +7,7 @@ import '../../../../shared/widgets/attachment_research_section.dart';
 import '../../../../shared/widgets/calm_card.dart';
 import '../../../../shared/widgets/day_part_badge.dart';
 import '../../../../shared/widgets/priority_chip.dart';
+import '../../../../shared/widgets/ticket_keyboard_navigator.dart';
 import '../../domain/models/task_item.dart';
 import 'planner_power_sheets.dart';
 
@@ -67,21 +68,23 @@ class _TaskTileState extends State<TaskTile> {
     final staleDays = StaleBacklogHelper.staleAgeDaysForTask(task);
     final staleBadge = StaleBacklogHelper.badgeLabelForAgeDays(staleDays);
 
-    final cardContent = Padding(
-      padding: EdgeInsets.only(bottom: isCompact ? 5 : 8),
-      child: CalmCard(
-        padding: EdgeInsets.symmetric(
-          horizontal: isCompact ? 11 : 14,
-          vertical: isCompact ? 8 : 12,
-        ),
-        borderColor: widget.isSelected
-            ? Theme.of(context).colorScheme.primary
-            : null,
-        elevatedGlow: widget.isSelected,
-        onTap: widget.onSelect,
-        child: Column(
-          children: [
-            Row(
+    final cardContent = SelectableTicketScrollAnchor(
+      isSelected: widget.isSelected,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: isCompact ? 5 : 8),
+        child: CalmCard(
+          padding: EdgeInsets.symmetric(
+            horizontal: isCompact ? 11 : 14,
+            vertical: isCompact ? 8 : 12,
+          ),
+          borderColor: widget.isSelected
+              ? Theme.of(context).colorScheme.primary
+              : null,
+          elevatedGlow: widget.isSelected,
+          onTap: widget.onSelect,
+          child: Column(
+            children: [
+              Row(
               children: [
                 // Custom check toggle
                 GestureDetector(
@@ -223,27 +226,29 @@ class _TaskTileState extends State<TaskTile> {
                 if (widget.enableDayPartDrag && widget.onAssignDayPart != null)
                   Draggable<TaskItem>(
                     data: task,
-                    feedback: Material(
-                      elevation: 6,
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        width: 240,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: isDark ? CalmColors.darkSurface : CalmColors.lightSurface,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: primaryColor, width: 1.5),
-                        ),
-                        child: Text(
-                          task.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                    feedback: IgnorePointer(
+                      child: Material(
+                        elevation: 8,
+                        borderRadius: BorderRadius.circular(12),
+                        child: Container(
+                          width: 224,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: isDark ? CalmColors.darkSurface : CalmColors.lightSurface,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: primaryColor, width: 1.5),
+                          ),
+                          child: Text(
+                            task.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                          ),
                         ),
                       ),
                     ),
                     child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+                      padding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                       child: Tooltip(
                         message: 'Drag to Morning / Afternoon / Evening / Night / Anytime',
                         child: Icon(Icons.drag_indicator_rounded, size: 17, color: Colors.grey),
@@ -355,44 +360,50 @@ class _TaskTileState extends State<TaskTile> {
           ],
         ),
       ),
+      ),
     );
 
     if (!widget.enableDayPartDrag || widget.onAssignDayPart == null) {
-      return cardContent;
+      return RepaintBoundary(child: cardContent);
     }
 
-    return LongPressDraggable<TaskItem>(
-      data: task,
-      feedback: Material(
-        elevation: 8,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          width: 260,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: isDark ? CalmColors.darkSurface : CalmColors.lightSurface,
+    return RepaintBoundary(
+      child: LongPressDraggable<TaskItem>(
+        delay: const Duration(milliseconds: 160),
+        data: task,
+        feedback: IgnorePointer(
+          child: Material(
+            elevation: 8,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: primaryColor, width: 1.5),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(task.dayPart.icon, size: 15, color: primaryColor),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  task.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                ),
+            child: Container(
+              width: 236,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: isDark ? CalmColors.darkSurface : CalmColors.lightSurface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: primaryColor, width: 1.5),
               ),
-            ],
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(task.dayPart.icon, size: 15, color: primaryColor),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      task.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
+        childWhenDragging: Opacity(opacity: 0.35, child: cardContent),
+        child: cardContent,
       ),
-      childWhenDragging: Opacity(opacity: 0.4, child: cardContent),
-      child: cardContent,
     );
   }
 }

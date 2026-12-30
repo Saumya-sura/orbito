@@ -315,6 +315,17 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
     }
   }
 
+  void _reorderSelectedTask(int delta) {
+    final task = _resolveSelectedTask();
+    if (task != null) {
+      context.read<PlannerCubit>().stepTaskOrderInLane(
+            task,
+            delta,
+            separateTopPriority: _dailyViewMode == 'checklist',
+          );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -323,21 +334,27 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
     return TicketKeyboardShortcutsScope(
       isEnabled: () => _viewTabController.index == 0,
       onStepSelection: _stepTaskSelection,
+      onReorderSelected: _reorderSelectedTask,
       onToggleSelected: _toggleSelectedTask,
       onMoveSelected: _moveSelectedTask,
       onFocusSelected: _focusSelectedTask,
       child: Scaffold(
       backgroundColor: context.orbitoScaffoldBg,
       appBar: AppBar(
-        title: const Text('Planner & Goals'),
+        title: const Text(
+          'Planner & Goals',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         bottom: TabBar(
           controller: _viewTabController,
           labelColor: primaryColor,
           indicatorColor: primaryColor,
+          labelStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
           tabs: const [
             Tab(text: 'Daily Plan'),
-            Tab(text: 'Goals & Sprints'),
-            Tab(text: 'Monthly Calendar'),
+            Tab(text: 'Goals'),
+            Tab(text: 'Calendar'),
           ],
         ),
         actions: [
@@ -394,9 +411,15 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
             ),
           ] else
             PopupMenuButton<String>(
-              tooltip: 'Planner Tools',
+              tooltip: 'Planner Tools & Routines',
+              iconSize: 21,
+              padding: EdgeInsets.zero,
               onSelected: (v) {
-                if (v == 'broom') {
+                if (v == 'morning') {
+                  _openMorningStartup();
+                } else if (v == 'evening') {
+                  _openEveningShutdown();
+                } else if (v == 'broom') {
                   showDialog(
                     context: context,
                     builder: (_) => SpringCleanBroomDialog(
@@ -425,6 +448,14 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
               },
               itemBuilder: (_) => const [
                 PopupMenuItem(
+                  value: 'morning',
+                  child: Text('Morning Startup'),
+                ),
+                PopupMenuItem(
+                  value: 'evening',
+                  child: Text('Evening Shutdown'),
+                ),
+                PopupMenuItem(
                   value: 'blueprints',
                   child: Text('Day & Week Blueprints'),
                 ),
@@ -438,25 +469,29 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
                 ),
               ],
             ),
-          IconButton(
-            icon: const Icon(Icons.wb_sunny_outlined),
-            tooltip: 'Morning Startup',
-            onPressed: _openMorningStartup,
-          ),
-          IconButton(
-            icon: const Icon(Icons.nightlight_outlined),
-            tooltip: 'Evening Shutdown',
-            onPressed: _openEveningShutdown,
-          ),
+          if (MediaQuery.sizeOf(context).width >= 480) ...[
+            IconButton(
+              icon: const Icon(Icons.wb_sunny_outlined),
+              tooltip: 'Morning Startup',
+              onPressed: _openMorningStartup,
+            ),
+            IconButton(
+              icon: const Icon(Icons.nightlight_outlined),
+              tooltip: 'Evening Shutdown',
+              onPressed: _openEveningShutdown,
+            ),
+          ],
           if (MediaQuery.sizeOf(context).width < 800) ...[
             IconButton(
               icon: const Icon(Icons.center_focus_strong_outlined),
               tooltip: 'Focus Centre',
+              visualDensity: VisualDensity.compact,
               onPressed: () => context.go('/focus'),
             ),
             IconButton(
               icon: const Icon(Icons.settings_outlined),
               tooltip: 'Settings & Profile',
+              visualDensity: VisualDensity.compact,
               onPressed: () => context.go('/settings'),
             ),
           ],
@@ -960,16 +995,18 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
                           },
                           builder: (context, candidateData, rejectedData) {
                             final isHovered = candidateData.isNotEmpty;
-                            return AnimatedContainer(
-                              duration: const Duration(milliseconds: 140),
-                              padding: isHovered ? const EdgeInsets.all(6) : EdgeInsets.zero,
-                              decoration: isHovered
-                                  ? BoxDecoration(
-                                      color: accent.withValues(alpha: isDark ? 0.14 : 0.08),
-                                      borderRadius: BorderRadius.circular(14),
-                                      border: Border.all(color: accent, width: 1.8),
-                                    )
-                                  : null,
+                            return Container(
+                              padding: const EdgeInsets.all(3),
+                              decoration: BoxDecoration(
+                                color: isHovered
+                                    ? accent.withValues(alpha: isDark ? 0.14 : 0.08)
+                                    : null,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: isHovered ? accent : Colors.transparent,
+                                  width: 1.5,
+                                ),
+                              ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
@@ -1663,9 +1700,7 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
       return;
     }
     final repo = sl<PlannerRepository>();
-    for (final updated in updates) {
-      await repo.saveTask(updated);
-    }
+    await repo.saveTasksBatch(updates);
     if (!mounted) return;
     cubit.loadDate(_currentDate);
     messenger.showSnackBar(
@@ -2116,7 +2151,15 @@ class _PlannerViewState extends State<_PlannerView> with SingleTickerProviderSta
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text('MONTHLY OBJECTIVES', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.1)),
+            const Expanded(
+              child: Text(
+                'MONTHLY OBJECTIVES',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.1),
+              ),
+            ),
+            const SizedBox(width: 8),
             ElevatedButton.icon(
               onPressed: () => _openCreateGoal(GoalTimeframe.monthly),
               style: ElevatedButton.styleFrom(backgroundColor: primaryColor, foregroundColor: Colors.white),

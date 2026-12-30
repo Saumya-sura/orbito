@@ -145,12 +145,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if ((widget.initialAction != null &&
             widget.initialAction != oldWidget.initialAction) ||
         (widget.initialUrl != null &&
-            widget.initialUrl != oldWidget.initialUrl)) {
+            widget.initialUrl != oldWidget.initialUrl) ||
+        (widget.initialTitle != null &&
+            widget.initialTitle != oldWidget.initialTitle)) {
+      final normalized = HomeWidgetService.normalizeSharedCaptureParams(
+        url: widget.initialUrl,
+        title: widget.initialTitle,
+      );
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _handleInitialAction(
           widget.initialAction ?? 'capture',
-          url: widget.initialUrl,
-          title: widget.initialTitle,
+          url: normalized.url,
+          title: normalized.title,
         );
       });
     }
@@ -158,8 +164,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   void _onWidgetActionChanged() {
     final pending = HomeWidgetService.pendingWidgetActionNotifier.value;
-    if (pending == null || pending.seq == _lastWidgetActionSeq || !mounted)
+    if (pending == null || pending.seq == _lastWidgetActionSeq || !mounted) {
       return;
+    }
     _lastWidgetActionSeq = pending.seq;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _handleInitialAction(pending.action);

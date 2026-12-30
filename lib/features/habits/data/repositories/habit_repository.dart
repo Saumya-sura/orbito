@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:uuid/uuid.dart';
 import '../../../../core/di/service_locator.dart';
 import '../../../../core/network/supabase_service.dart';
@@ -32,33 +33,67 @@ class HabitRepository {
     return _storage.getAllHabits().map((m) => Habit.fromMap(m)).toList();
   }
 
-  Future<void> saveHabit(Habit habit) async {
-    final map = Map<String, dynamic>.from(habit.toMap());
-    await _storage.saveHabit(habit.id, map);
-
-    if (_supabase.isInitialized && _supabase.isAuthenticated && _supabase.currentUser != null) {
+  Future<void> _pushHabitToCloudOrQueue(
+    Habit habit,
+    Map<String, dynamic> map,
+  ) async {
+    if (_supabase.isInitialized &&
+        _supabase.isAuthenticated &&
+        _supabase.currentUser != null) {
       try {
-        map['user_id'] = _supabase.currentUser!.id;
+        final payload = Map<String, dynamic>.from(map);
+        payload['user_id'] = _supabase.currentUser!.id;
         await SupabaseService.upsertWithOptionalColumnFallback(
           _supabase.client!,
           'habits',
-          map,
+          payload,
         );
-      } catch (_) {
-        await _storage.addToSyncQueue('habit_${habit.id}', {
-          'table': 'habits',
-          'action': 'upsert',
-          'owner_id': _ownerKey,
-          'data': habit.toMap(),
-        });
-      }
+        return;
+      } catch (_) {}
+    }
+    await _storage.addToSyncQueue('habit_${habit.id}', {
+      'table': 'habits',
+      'action': 'upsert',
+      'owner_id': _ownerKey,
+      'data': map,
+    });
+  }
+
+  Future<void> saveHabit(Habit habit, {bool waitForCloud = false}) async {
+    final map = Map<String, dynamic>.from(habit.toMap());
+    await _storage.saveHabit(habit.id, map);
+
+    if (waitForCloud ||
+        !_supabase.isInitialized ||
+        !_supabase.isAuthenticated ||
+        _supabase.currentUser == null) {
+      await _pushHabitToCloudOrQueue(habit, map);
     } else {
-      await _storage.addToSyncQueue('habit_${habit.id}', {
-        'table': 'habits',
-        'action': 'upsert',
-        'owner_id': _ownerKey,
-        'data': habit.toMap(),
-      });
+      unawaited(_pushHabitToCloudOrQueue(habit, map));
+    }
+    _notifyChanged();
+  }
+
+  /// Persists multiple reordered/updated habits locally first with a single UI notification
+  /// and parallel background cloud sync so drag-and-drop feels instantaneous.
+  Future<void> saveHabitsBatch(List<Habit> habits) async {
+    if (habits.isEmpty) return;
+    final cloudWrites = <Future<void>>[];
+
+    for (final habit in habits) {
+      final map = Map<String, dynamic>.from(habit.toMap());
+      await _storage.saveHabit(habit.id, map);
+      if (!_supabase.isInitialized ||
+          !_supabase.isAuthenticated ||
+          _supabase.currentUser == null) {
+        await _pushHabitToCloudOrQueue(habit, map);
+      } else {
+        cloudWrites.add(_pushHabitToCloudOrQueue(habit, map));
+      }
+    }
+
+    if (cloudWrites.isNotEmpty) {
+      unawaited(Future.wait(cloudWrites));
     }
     _notifyChanged();
   }

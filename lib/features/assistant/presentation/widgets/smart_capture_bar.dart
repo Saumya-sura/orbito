@@ -78,7 +78,7 @@ class _SmartCaptureBarState extends State<SmartCaptureBar> {
       children: [
         // Input bar
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           decoration: BoxDecoration(
             color: isDark ? CalmColors.darkSurface : CalmColors.lightSurface,
             borderRadius: BorderRadius.circular(16),
@@ -89,13 +89,13 @@ class _SmartCaptureBarState extends State<SmartCaptureBar> {
           ),
           child: Row(
             children: [
-              Icon(Icons.auto_awesome, size: 18, color: primaryColor),
-              const SizedBox(width: 10),
+              Icon(Icons.auto_awesome, size: 17, color: primaryColor),
+              const SizedBox(width: 8),
               Expanded(
                 child: TextField(
                   controller: _controller,
                   decoration: const InputDecoration(
-                    hintText: 'Speak or type naturally: "Remind me next Thu at 3pm to review Kubernetes, high priority..."',
+                    hintText: 'Add task naturally: "Review PRs Fri 3pm p1"...',
                     border: InputBorder.none,
                     isDense: true,
                     hintStyle: TextStyle(fontSize: 13),
@@ -105,9 +105,12 @@ class _SmartCaptureBarState extends State<SmartCaptureBar> {
                 ),
               ),
               IconButton(
-                icon: const Icon(Icons.mic, size: 20),
+                icon: const Icon(Icons.mic, size: 19),
                 color: primaryColor,
                 tooltip: 'Voice Braindump',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                padding: EdgeInsets.zero,
                 onPressed: () {
                   showModalBottomSheet(
                     context: context,
@@ -122,6 +125,9 @@ class _SmartCaptureBarState extends State<SmartCaptureBar> {
               IconButton(
                 icon: const Icon(Icons.arrow_upward, size: 18),
                 color: primaryColor,
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                padding: EdgeInsets.zero,
                 onPressed: _submit,
               ),
             ],

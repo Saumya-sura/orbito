@@ -18,16 +18,24 @@ class WeeklyFocusContractDialog extends StatelessWidget {
     final primaryColor = isDark ? CalmColors.darkPrimary : CalmColors.lightPrimary;
 
     return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
       title: Row(
         children: [
           Icon(Icons.workspace_premium_outlined, color: primaryColor, size: 22),
           const SizedBox(width: 8),
-          const Text('Sunday Focus Contract'),
+          const Expanded(
+            child: Text(
+              'Sunday Focus Contract',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
       ),
-      content: SizedBox(
-        width: 440,
-        child: Column(
+      content: SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -61,6 +69,7 @@ class WeeklyFocusContractDialog extends StatelessWidget {
               );
             }),
           ],
+          ),
         ),
       ),
       actions: [

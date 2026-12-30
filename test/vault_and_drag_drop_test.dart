@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +15,7 @@ import 'package:orbito/core/theme/calm_theme.dart';
 import 'package:orbito/core/theme/color_palette.dart';
 import 'package:orbito/features/habits/data/repositories/habit_repository.dart';
 import 'package:orbito/features/habits/domain/models/habit.dart';
+import 'package:orbito/features/habits/domain/models/habit_completion.dart';
 import 'package:orbito/features/habits/presentation/cubit/habits_cubit.dart';
 import 'package:orbito/features/habits/presentation/cubit/habits_state.dart';
 import 'package:orbito/features/habits/presentation/widgets/habits_day_board_view.dart';
@@ -22,6 +24,14 @@ import 'package:orbito/features/planner/domain/models/task_item.dart';
 import 'package:orbito/features/planner/presentation/cubit/planner_cubit.dart';
 import 'package:orbito/features/planner/presentation/cubit/planner_state.dart';
 import 'package:orbito/features/planner/presentation/widgets/planner_jira_and_timeline_views.dart';
+import 'package:orbito/features/planner/presentation/widgets/evening_shutdown_dialog.dart';
+import 'package:orbito/features/planner/presentation/widgets/task_edit_sheet.dart';
+import 'package:orbito/features/goals/presentation/widgets/goal_form_dialog.dart';
+import 'package:orbito/features/habits/presentation/widgets/habit_form_dialog.dart';
+import 'package:orbito/features/assistant/presentation/widgets/voice_capture_sheet.dart';
+import 'package:orbito/features/assistant/presentation/widgets/smart_capture_bar.dart';
+import 'package:orbito/features/assistant/presentation/widgets/weekly_focus_contract_dialog.dart';
+import 'package:orbito/features/assistant/domain/models/weekly_focus_contract.dart';
 import 'package:orbito/features/vault/data/repositories/vault_repository.dart';
 import 'package:orbito/features/vault/presentation/widgets/vault_documents_view.dart';
 import 'package:orbito/shared/models/common_enums.dart';
@@ -766,6 +776,408 @@ void main() {
           await tester.sendKeyUpEvent(LogicalKeyboardKey.digit2);
           await tester.pumpAndSettle();
           expect(quickMovedTo, DayPart.afternoon);
+        } finally {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        }
+      },
+    );
+
+    test('HomeWidgetService.parseSharedVaultUri handles batch JSON, single path, skippedTooLarge & completion status', () {
+      final batchPayload = jsonEncode([
+        {'path': '/cache/shared_inbox/a.pdf', 'name': 'Resume.pdf', 'mime': 'application/pdf'},
+        {'path': '/cache/shared_inbox/b.png', 'name': 'Offer.png', 'mime': 'image/png'},
+      ]);
+      final batchUri = Uri(
+        path: '/notes',
+        queryParameters: {
+          'tab': 'vault',
+          'sharedBatch': batchPayload,
+          'skippedTooLarge': '2',
+          'title': 'Application Docs',
+        },
+      );
+      final parsedBatch = HomeWidgetService.parseSharedVaultUri(batchUri);
+      expect(parsedBatch.files.length, 2);
+      expect(parsedBatch.files[0].fileName, 'Resume.pdf');
+      expect(parsedBatch.files[1].mimeType, 'image/png');
+      expect(parsedBatch.skippedTooLarge, 2);
+      expect(parsedBatch.title, 'Application Docs');
+
+      final singleLargeUri = Uri.parse(
+        'orbito://vault?sharedPath=%2Ftmp%2Fx.pdf&sharedName=x.pdf&sharedMime=application%2Fpdf',
+      );
+      final parsedSingle = HomeWidgetService.parseSharedVaultUri(singleLargeUri);
+      expect(parsedSingle.files.length, 1);
+      expect(parsedSingle.files.single.path, '/tmp/x.pdf');
+      expect(parsedSingle.skippedTooLarge, 0);
+
+      // Freeze shields must not count as completed days on the Consistency widget
+      expect(
+        HabitCompletion.fromMap({
+          'habit_id': 'h1',
+          'completion_date': '2026-12-18',
+          'status': 'frozen',
+        }).isCompleted,
+        isFalse,
+      );
+      expect(
+        HabitCompletion.fromMap({
+          'habit_id': 'h1',
+          'completion_date': '2026-12-18',
+          'status': 'completed',
+        }).isCompleted,
+        isTrue,
+      );
+    });
+
+    test('PlannerCubit.stepTaskOrderInLane & HabitsCubit.stepHabitOrderInLane shift 1-2-3 lane sequence', () async {
+      final plannerRepo = PlannerRepository(storage: storage, supabase: sl<SupabaseService>());
+      final date = DateTime(2026, 12, 19);
+      final dateStr = DateFormat('yyyy-MM-dd').format(date);
+      final t1 = TaskItem(
+        id: 'step_t1',
+        title: 'Task 1',
+        plannedDate: dateStr,
+        dueTime: 'morning',
+        createdAt: DateTime(2026, 12, 19, 8),
+      );
+      final t2 = TaskItem(
+        id: 'step_t2',
+        title: 'Task 2',
+        plannedDate: dateStr,
+        dueTime: 'morning',
+        createdAt: DateTime(2026, 12, 19, 9),
+      );
+      final t3 = TaskItem(
+        id: 'step_t3',
+        title: 'Task 3',
+        plannedDate: dateStr,
+        dueTime: 'morning',
+        createdAt: DateTime(2026, 12, 19, 10),
+      );
+      for (final t in [t1, t2, t3]) {
+        await plannerRepo.saveTask(t);
+      }
+
+      final pCubit = PlannerCubit(plannerRepo)..loadDate(date);
+      await pCubit.stepTaskOrderInLane(t1, 1);
+      var pLoaded = pCubit.state as PlannerLoaded;
+      expect(
+        pLoaded.orderedTasks.where((t) => t.dayPart == DayPart.morning).map((t) => t.id).toList(),
+        ['step_t2', 'step_t1', 'step_t3'],
+      );
+      final movedT3 = pLoaded.orderedTasks.firstWhere((t) => t.id == 'step_t3');
+      await pCubit.stepTaskOrderInLane(movedT3, -1);
+      pLoaded = pCubit.state as PlannerLoaded;
+      expect(
+        pLoaded.orderedTasks.where((t) => t.dayPart == DayPart.morning).map((t) => t.id).toList(),
+        ['step_t2', 'step_t3', 'step_t1'],
+      );
+      for (final t in [t1, t2, t3]) {
+        await plannerRepo.deleteTask(t.id);
+      }
+      await pCubit.close();
+
+      final habitRepo = HabitRepository(storage: storage, supabase: sl<SupabaseService>());
+      final h1 = Habit(
+        id: 'step_h1',
+        title: 'Habit 1',
+        iconName: DayPart.night.habitIconKey,
+        startDate: DateTime(2026, 12, 19),
+        createdAt: DateTime(2026, 12, 19, 21),
+      );
+      final h2 = Habit(
+        id: 'step_h2',
+        title: 'Habit 2',
+        iconName: DayPart.night.habitIconKey,
+        startDate: DateTime(2026, 12, 19),
+        createdAt: DateTime(2026, 12, 19, 22),
+      );
+      await habitRepo.saveHabit(h1);
+      await habitRepo.saveHabit(h2);
+
+      final hCubit = HabitsCubit(habitRepo)..loadHabits();
+      await hCubit.stepHabitOrderInLane(h1, 1);
+      final hLoaded = hCubit.state as HabitsLoaded;
+      expect(
+        hLoaded.filteredHabits.where((h) => h.habit.dayPart == DayPart.night).map((h) => h.habit.id).toList(),
+        ['step_h2', 'step_h1'],
+      );
+      await hCubit.deleteHabit(h1.id);
+      await hCubit.deleteHabit(h2.id);
+      await hCubit.close();
+    });
+
+    testWidgets(
+      'TicketKeyboardShortcutsScope supports Shift+J/K reorder & SelectableTicketScrollAnchor reveals offscreen items',
+      (tester) async {
+        final scrollCtrl = ScrollController();
+        int? selectedIdx;
+        final reorderDeltas = <int>[];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: StatefulBuilder(
+              builder: (ctx, setLocal) {
+                return TicketKeyboardShortcutsScope(
+                  onStepSelection: (delta) {
+                    setLocal(() {
+                      final curr = selectedIdx;
+                      if (curr == null) {
+                        selectedIdx = delta >= 0 ? 0 : 9;
+                      } else {
+                        selectedIdx = (curr + delta).clamp(0, 9);
+                      }
+                    });
+                  },
+                  onReorderSelected: (delta) => reorderDeltas.add(delta),
+                  onToggleSelected: () {},
+                  onMoveSelected: () {},
+                  onFocusSelected: () {},
+                  child: Scaffold(
+                    body: SizedBox(
+                      height: 180,
+                      child: SingleChildScrollView(
+                        controller: scrollCtrl,
+                        child: Column(
+                          children: [
+                            for (int i = 0; i < 10; i++)
+                              SelectableTicketScrollAnchor(
+                                isSelected: selectedIdx == i,
+                                child: SizedBox(
+                                  height: 56,
+                                  child: Text('Item $i'),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(scrollCtrl.offset, 0);
+        // Step down via J until an off-screen item near bottom is selected
+        for (int i = 0; i < 8; i++) {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.keyJ);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.keyJ);
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+        expect(selectedIdx, 7);
+        expect(scrollCtrl.offset, greaterThan(0));
+
+        // Shift+J and Shift+K emit reorder deltas without stepping selection
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyJ);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyJ);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyK);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyK);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.pump();
+
+        expect(reorderDeltas, [1, -1]);
+        expect(selectedIdx, 7);
+
+        scrollCtrl.dispose();
+      },
+    );
+
+    testWidgets(
+      'Mobile task/habit/goal entry dialogs render with ZERO pixel overflows at 320x640 with soft keyboard open',
+      (tester) async {
+        final errors = <String>[];
+        final prev = FlutterError.onError;
+        FlutterError.onError = (d) => errors.add(d.toString().split('\n').take(12).join('\n'));
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1.0;
+
+        try {
+          Future<void> pumpModalWithKeyboard(Widget modalBody) async {
+            await tester.pumpWidget(
+              MediaQuery(
+                data: const MediaQueryData(
+                  size: Size(320, 640),
+                  viewInsets: EdgeInsets.only(bottom: 290),
+                ),
+                child: MaterialApp(
+                  theme: CalmTheme.darkThemeFor(OrbitoVisualTheme.spatial),
+                  home: Scaffold(body: Center(child: modalBody)),
+                ),
+              ),
+            );
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 180));
+          }
+
+          // 1) QuickCaptureDialog (Task, Reminder, Note tabs) under 290px mobile keyboard
+          await pumpModalWithKeyboard(const QuickCaptureDialog());
+          await tester.tap(find.text('Reminder'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Note'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Task'));
+          await tester.pumpAndSettle();
+
+          // 2) SmartCaptureBar at 320px
+          await pumpModalWithKeyboard(SmartCaptureBar(onSubmit: (_) {}));
+
+          // 3) TaskEditSheet under 290px mobile keyboard
+          await pumpModalWithKeyboard(
+            TaskEditSheet(
+              task: TaskItem(
+                id: 'mob_edit_1',
+                title: 'Long mobile task title for 320px keyboard layout verification',
+                plannedDate: '2026-12-18',
+                createdAt: DateTime(2026, 12, 18),
+              ),
+              onSave: (_) async {},
+              onLaunchPomodoro: () {},
+            ),
+          );
+
+          // 4) VoiceCaptureSheet under 290px mobile keyboard
+          await pumpModalWithKeyboard(
+            VoiceCaptureSheet(onItemsCommitted: () {}),
+          );
+
+          // 5) HabitFormDialog, GoalFormDialog, EveningShutdownDialog, WeeklyFocusContractDialog at 320px
+          await pumpModalWithKeyboard(const HabitFormDialog());
+          await pumpModalWithKeyboard(const GoalFormDialog());
+          await pumpModalWithKeyboard(
+            EveningShutdownDialog(
+              completedToday: const [],
+              incompleteToday: const [],
+              onComplete: (_) {},
+            ),
+          );
+          await pumpModalWithKeyboard(
+            WeeklyFocusContractDialog(
+              contract: WeeklyFocusContract(
+                id: 'wfc_mob_1',
+                weekStartDate: '2026-12-14',
+                weekEndDate: '2026-12-20',
+                strategicOutcomes: const [
+                  'Ship zero-overflow mobile UI',
+                  'Polish smooth Kanban drag & drop',
+                  'Complete week review',
+                ],
+                strategicRationale: 'Focus on crisp mobile experience and latency.',
+                createdAt: DateTime(2026, 12, 14),
+              ),
+              onApprove: () {},
+            ),
+          );
+        } finally {
+          FlutterError.onError = prev;
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        }
+
+        if (errors.isNotEmpty) {
+          fail('Mobile task entry pixel overflow(s):\n${errors.join('\n---\n')}');
+        }
+      },
+    );
+
+    test(
+      'PlannerCubit & HabitsCubit reorder without emitting Loading flash and batch-persist locally first',
+      () async {
+        final plannerRepo = PlannerRepository(storage: storage, supabase: sl<SupabaseService>());
+        final date = DateTime(2026, 12, 20);
+        final dateStr = DateFormat('yyyy-MM-dd').format(date);
+        final a = TaskItem(
+          id: 'fast_a',
+          title: 'Alpha Card',
+          plannedDate: dateStr,
+          dueTime: 'morning',
+          createdAt: DateTime(2026, 12, 20, 8),
+        );
+        final b = TaskItem(
+          id: 'fast_b',
+          title: 'Beta Card',
+          plannedDate: dateStr,
+          dueTime: 'morning',
+          createdAt: DateTime(2026, 12, 20, 9),
+        );
+        await plannerRepo.saveTask(a);
+        await plannerRepo.saveTask(b);
+
+        final cubit = PlannerCubit(plannerRepo)..loadDate(date);
+        final emitted = <PlannerState>[];
+        final sub = cubit.stream.listen(emitted.add);
+        await cubit.reorderTaskInLane(b, a);
+        await Future<void>.delayed(Duration.zero);
+        expect(emitted.any((s) => s is PlannerLoading), isFalse);
+        final latest = cubit.state as PlannerLoaded;
+        expect(
+          latest.orderedTasks.where((t) => t.dayPart == DayPart.morning).map((t) => t.id).toList(),
+          ['fast_b', 'fast_a'],
+        );
+        await sub.cancel();
+        await plannerRepo.deleteTask('fast_a');
+        await plannerRepo.deleteTask('fast_b');
+        await cubit.close();
+      },
+    );
+
+    testWidgets(
+      'Kanban board drag starts quickly (180ms hold) with zero-shift insertion slot',
+      (tester) async {
+        final a = TaskItem(
+          id: 'fast_a',
+          title: 'Alpha Card',
+          plannedDate: '2026-12-20',
+          dueTime: 'morning',
+          createdAt: DateTime(2026, 12, 20, 8),
+        );
+        final b = TaskItem(
+          id: 'fast_b',
+          title: 'Beta Card',
+          plannedDate: '2026-12-20',
+          dueTime: 'morning',
+          createdAt: DateTime(2026, 12, 20, 9),
+        );
+
+        tester.view.physicalSize = const Size(1150, 760);
+        tester.view.devicePixelRatio = 1.0;
+        String? droppedOn;
+        try {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: CalmTheme.darkThemeFor(OrbitoVisualTheme.spatial),
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: PlannerDayBoardView(
+                    tasks: [a, b],
+                    onMoveTaskToDayPart: (_, _) {},
+                    onReorderTaskInLane: (dragged, target, {bool insertAfter = false}) {
+                      droppedOn = '${dragged.id}->${target.id}';
+                    },
+                    onToggleTask: (_) {},
+                    onFocusTask: (_) {},
+                    onAddTaskInDayPart: (_) {},
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final g = await tester.startGesture(tester.getCenter(find.text('Beta Card')));
+          await tester.pump(const Duration(milliseconds: 185));
+          await g.moveTo(tester.getCenter(find.text('Alpha Card')));
+          await tester.pump();
+          await g.up();
+          await tester.pumpAndSettle();
+
+          expect(droppedOn, 'fast_b->fast_a');
         } finally {
           tester.view.resetPhysicalSize();
           tester.view.resetDevicePixelRatio();

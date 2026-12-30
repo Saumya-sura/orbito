@@ -131,54 +131,67 @@ class _TaskEditSheetState extends State<TaskEditSheet> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primaryColor = isDark ? CalmColors.darkPrimary : CalmColors.lightPrimary;
+    final mq = MediaQuery.of(context);
+    final isNarrow = mq.size.width < 400;
 
     return Padding(
-      padding: const EdgeInsets.only(top: 44),
-      child: Material(
-        color: isDark ? CalmColors.darkSurface : CalmColors.lightSurface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            16,
-            20,
-            MediaQuery.of(context).viewInsets.bottom + 24,
-          ),
+      padding: EdgeInsets.only(bottom: mq.viewInsets.bottom),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: (mq.size.height - mq.viewInsets.bottom - 16).clamp(240.0, mq.size.height * 0.92),
+        ),
+        child: Material(
+          color: isDark ? CalmColors.darkSurface : CalmColors.lightSurface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
           child: SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
+            top: false,
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(isNarrow ? 16 : 20, 14, isNarrow ? 16 : 20, 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Expanded(
-                    child: Text(
-                      'TASK DETAILS, STACK & RESEARCH',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.0,
-                        color: primaryColor,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'TASK DETAILS, STACK & RESEARCH',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.0,
+                            color: primaryColor,
+                          ),
+                        ),
                       ),
-                    ),
+                      if (widget.onLaunchPomodoro != null && _status != TaskStatus.completed)
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                          ),
+                          onPressed: () {
+                            Navigator.of(context).pop();
+                            widget.onLaunchPomodoro!();
+                          },
+                          icon: const Icon(Icons.timer_outlined, size: 15),
+                          label: Text(
+                            '${_pomodoroMinutes ?? _estimatedMinutes}m Focus',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(Icons.close, size: 20),
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                    ],
                   ),
-                  if (widget.onLaunchPomodoro != null && _status != TaskStatus.completed)
-                    TextButton.icon(
-                      onPressed: () {
-                        Navigator.of(context).pop();
-                        widget.onLaunchPomodoro!();
-                      },
-                      icon: const Icon(Icons.timer_outlined, size: 16),
-                      label: Text('${_pomodoroMinutes ?? _estimatedMinutes}m Focus'),
-                    ),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                ],
-              ),
+                  const SizedBox(height: 6),
               TextField(
                 controller: _titleCtrl,
                 decoration: const InputDecoration(
@@ -363,7 +376,7 @@ class _TaskEditSheetState extends State<TaskEditSheet> {
           ),
         ),
       ),
-        ),
+      ),
       ),
     );
   }

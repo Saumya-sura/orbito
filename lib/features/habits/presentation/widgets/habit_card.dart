@@ -7,6 +7,7 @@ import '../../../../shared/widgets/day_part_badge.dart';
 import '../../../../shared/widgets/day_part_kanban_board.dart';
 import '../../../../shared/widgets/priority_chip.dart';
 import '../../../../shared/widgets/streak_pill.dart';
+import '../../../../shared/widgets/ticket_keyboard_navigator.dart';
 import '../cubit/habits_state.dart';
 
 class HabitCard extends StatelessWidget {
@@ -63,18 +64,20 @@ class HabitCard extends StatelessWidget {
         (!isDone && onMoveUpStack != null) ||
         onAssignDayPart != null;
 
-    final cardContent = Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: CalmCard(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        borderColor: isSelected ? Theme.of(context).colorScheme.primary : null,
-        elevatedGlow: isSelected,
-        onTap: onTap,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    final cardContent = SelectableTicketScrollAnchor(
+      isSelected: isSelected,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: CalmCard(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          borderColor: isSelected ? Theme.of(context).colorScheme.primary : null,
+          elevatedGlow: isSelected,
+          onTap: onTap,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Checkbox
@@ -274,45 +277,51 @@ class HabitCard extends StatelessWidget {
           ],
         ),
       ),
+      ),
     );
 
     if (!enableDayPartDrag || onAssignDayPart == null) {
-      return cardContent;
+      return RepaintBoundary(child: cardContent);
     }
 
     final dragAccent = habit.dayPart.accentColor(isDark);
-    return LongPressDraggable<HabitWithStats>(
-      data: item,
-      feedback: Material(
-        elevation: 8,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          width: 260,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: isDark ? CalmColors.darkSurface : CalmColors.lightSurface,
+    return RepaintBoundary(
+      child: LongPressDraggable<HabitWithStats>(
+        delay: const Duration(milliseconds: 160),
+        data: item,
+        feedback: IgnorePointer(
+          child: Material(
+            elevation: 8,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: dragAccent, width: 1.5),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(habit.dayPart.icon, size: 15, color: dragAccent),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  habit.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                ),
+            child: Container(
+              width: 236,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: isDark ? CalmColors.darkSurface : CalmColors.lightSurface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: dragAccent, width: 1.5),
               ),
-            ],
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(habit.dayPart.icon, size: 15, color: dragAccent),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      habit.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
+        childWhenDragging: Opacity(opacity: 0.35, child: cardContent),
+        child: cardContent,
       ),
-      childWhenDragging: Opacity(opacity: 0.4, child: cardContent),
-      child: cardContent,
     );
   }
 }

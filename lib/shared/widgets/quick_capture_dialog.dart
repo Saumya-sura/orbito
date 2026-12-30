@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
@@ -265,91 +266,174 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog>
     final primaryColor = isDark
         ? CalmColors.darkPrimary
         : CalmColors.lightPrimary;
+    final mq = MediaQuery.of(context);
+    final isNarrow = mq.size.width < 400;
+    final keyboardHeight = mq.viewInsets.bottom;
+    final isKeyboardOpen = keyboardHeight > 80;
+    final outerMaxHeight = (mq.size.height - keyboardHeight - 16).clamp(
+      220.0,
+      mq.size.height * 0.92,
+    );
+    final chromeAllowance = isKeyboardOpen ? 124.0 : 152.0;
+    final bodyMaxHeight = math.max(
+      110.0,
+      math.min(460.0, outerMaxHeight - chromeAllowance),
+    );
 
-    return Container(
-      decoration: BoxDecoration(
-        color: surfaceColor,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      padding: EdgeInsets.only(
-        left: 20,
-        right: 20,
-        top: 16,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Drag handle
-          Center(
-            child: Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: isDark ? CalmColors.darkBorder : CalmColors.lightBorder,
-                borderRadius: BorderRadius.circular(2),
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 120),
+      curve: Curves.easeOut,
+      padding: EdgeInsets.only(bottom: keyboardHeight),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: outerMaxHeight),
+        child: Material(
+          color: surfaceColor,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              isNarrow ? 16 : 20,
+              isKeyboardOpen ? 10 : 14,
+              isNarrow ? 16 : 20,
+              isKeyboardOpen ? 10 : 16,
+            ),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Drag handle
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? CalmColors.darkBorder
+                            : CalmColors.lightBorder,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  SizedBox(height: isKeyboardOpen ? 8 : 12),
+
+                  // Header
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Quick Capture',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        padding: EdgeInsets.zero,
+                        onPressed: () => Navigator.pop(context),
+                        icon: const Icon(Icons.close, size: 20),
+                      ),
+                    ],
+                  ),
+
+                  // Tabs (compact single-line labels so 320px/360px never wraps)
+                  TabBar(
+                    controller: _tabController,
+                    labelColor: primaryColor,
+                    indicatorColor: primaryColor,
+                    labelPadding: const EdgeInsets.symmetric(horizontal: 6),
+                    labelStyle: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    tabs: [
+                      Tab(
+                        height: isKeyboardOpen ? 36 : 44,
+                        child: const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.check_circle_outline, size: 15),
+                            SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                'Task',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Tab(
+                        height: isKeyboardOpen ? 36 : 44,
+                        child: const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.link, size: 15),
+                            SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                'Reminder',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Tab(
+                        height: isKeyboardOpen ? 36 : 44,
+                        child: const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.note_alt_outlined, size: 15),
+                            SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                'Note',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: isKeyboardOpen ? 8 : 12),
+
+                  Flexible(
+                    child: SizedBox(
+                      height: bodyMaxHeight,
+                      child: TabBarView(
+                        controller: _tabController,
+                        children: [
+                          // Tab 1: Task
+                          _buildTaskTab(primaryColor),
+                          // Tab 2: Smart Link Reminder
+                          _buildSmartReminderTab(primaryColor),
+                          // Tab 3: Note
+                          _buildNoteTab(primaryColor),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
-          const SizedBox(height: 16),
-
-          // Header
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Quick Capture',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-              ),
-              IconButton(
-                onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.close, size: 20),
-              ),
-            ],
-          ),
-
-          // Tabs
-          TabBar(
-            controller: _tabController,
-            labelColor: primaryColor,
-            indicatorColor: primaryColor,
-            tabs: const [
-              Tab(
-                icon: Icon(Icons.check_circle_outline, size: 18),
-                text: 'Task',
-              ),
-              Tab(icon: Icon(Icons.link, size: 18), text: 'Smart Reminder'),
-              Tab(icon: Icon(Icons.note_alt_outlined, size: 18), text: 'Note'),
-            ],
-          ),
-          const SizedBox(height: 16),
-
-          Builder(
-            builder: (context) {
-              final mq = MediaQuery.of(context);
-              final availHeight = (mq.size.height - mq.viewInsets.bottom - 230)
-                  .clamp(220.0, 460.0);
-              return SizedBox(
-                height: availHeight,
-                child: TabBarView(
-                  controller: _tabController,
-                  children: [
-                    // Tab 1: Task
-                    _buildTaskTab(primaryColor),
-                    // Tab 2: Smart Link Reminder
-                    _buildSmartReminderTab(primaryColor),
-                    // Tab 3: Note
-                    _buildNoteTab(primaryColor),
-                  ],
-                ),
-              );
-            },
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -434,18 +518,23 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog>
                               firstDate: firstDate,
                               lastDate: lastDate,
                             );
-                            if (picked != null)
+                            if (picked != null) {
                               setState(() => _selectedDate = picked);
+                            }
                           },
                         ),
                         // Priority dropdown
                         DropdownButton<Priority>(
                           value: _selectedPriority,
+                          isDense: true,
                           underline: const SizedBox(),
                           items: Priority.values.map((p) {
                             return DropdownMenuItem(
                               value: p,
-                              child: Text(p.displayName),
+                              child: Text(
+                                p.displayName,
+                                style: const TextStyle(fontSize: 12.5),
+                              ),
                             );
                           }).toList(),
                           onChanged: (v) => setState(
@@ -642,15 +731,18 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog>
             ),
           ),
           const SizedBox(height: 8),
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               const Text(
                 'Target Date:',
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
               ),
-              const SizedBox(width: 8),
               ActionChip(
                 avatar: const Icon(Icons.event, size: 14),
+                visualDensity: VisualDensity.compact,
                 label: Text(
                   DateFormat('MMM d, yyyy').format(_reminderTargetDate),
                 ),
@@ -661,8 +753,9 @@ class _QuickCaptureDialogState extends State<QuickCaptureDialog>
                     firstDate: DateTime.now(),
                     lastDate: DateTime.now().add(const Duration(days: 730)),
                   );
-                  if (picked != null)
+                  if (picked != null) {
                     setState(() => _reminderTargetDate = picked);
+                  }
                 },
               ),
             ],
